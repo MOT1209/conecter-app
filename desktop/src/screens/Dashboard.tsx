@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { Upload, Download, FolderOpen, X, Send, Wifi } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import { metadata } from '@tauri-apps/plugin-fs';
 import QRCode from 'qrcode';
 import { DeviceCard, Device } from '../components/DeviceCard';
 import { TransferCard, Transfer } from '../components/TransferCard';
@@ -61,11 +62,19 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) 
       const paths = Array.isArray(result) ? result : [result];
       if (paths.length === 0) return;
 
-      const files: SelectedFile[] = paths.map(p => ({
-        name: p.split(/[\\/]/).pop() ?? p,
-        path: p,
-        size: 0, // Size fetched lazily; not critical for send flow
-      }));
+      const files: SelectedFile[] = [];
+      for (const p of paths) {
+        let size = 0;
+        try {
+          const meta = await metadata(p);
+          size = Number(meta.size);
+        } catch { /* size stays 0 if metadata fails */ }
+        files.push({
+          name: p.split(/[\\/]/).pop() ?? p,
+          path: p,
+          size,
+        });
+      }
       setSelectedFiles(prev => [...prev, ...files]);
       setDropState('filled');
     } catch (e) {
@@ -140,7 +149,7 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) 
             <button className="dashboard__action-btn btn btn-primary btn-lg" onClick={pickFiles}>
               <Upload size={20} /> اختيار ملفات
             </button>
-            <button className="dashboard__action-btn btn btn-secondary btn-lg">
+            <button className="dashboard__action-btn btn btn-secondary btn-lg" onClick={() => toast('ميزة الاستقبال قيد التطوير', 'info')}>
               <Download size={20} /> استقبال
             </button>
           </div>
@@ -305,7 +314,9 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) 
                     <span className="transfers-table__size text-secondary">
                       {t.fileSize >= 1e6
                         ? `${(t.fileSize / 1e6).toFixed(1)} MB`
-                        : `${(t.fileSize / 1e3).toFixed(0)} KB`}
+                        : t.fileSize >= 1e3
+                          ? `${(t.fileSize / 1e3).toFixed(0)} KB`
+                          : `${t.fileSize} B`}
                     </span>
                     <span className="transfers-table__device text-secondary">{t.deviceName}</span>
                     <StatusBadge status={t.status as any} />

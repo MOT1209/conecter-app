@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { ToastProvider, useToast } from './components/Toast';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { Sidebar } from './components/Sidebar';
 import { Dashboard } from './screens/Dashboard';
 import { HistoryScreen } from './screens/HistoryScreen';
@@ -62,7 +63,7 @@ function AppInner() {
         id: d.id,
         name: d.name,
         os: d.platform,
-        type: 'android' as const,
+        type: (d.platform?.toLowerCase() === 'android' ? 'android' : 'desktop') as Device['type'],
         status: 'online' as const,
         ip: d.ip,
         tcpPort: d.tcp_port,
@@ -116,7 +117,15 @@ function AppInner() {
         {page === 'history' && (
           <HistoryScreen
             transfers={transfers}
-            onClear={() => { setTransfers([]); toast('تم مسح العرض', 'success'); }}
+            onClear={async () => {
+              try {
+                await invoke('clear_transfer_history');
+                setTransfers([]);
+                toast('تم حذف جميع سجلات النقل', 'success');
+              } catch (err) {
+                toast('فشل حذف السجل', 'error');
+              }
+            }}
           />
         )}
         {page === 'settings' && (
@@ -129,8 +138,10 @@ function AppInner() {
 
 export default function App() {
   return (
-    <ToastProvider>
-      <AppInner />
-    </ToastProvider>
+    <ErrorBoundary>
+      <ToastProvider>
+        <AppInner />
+      </ToastProvider>
+    </ErrorBoundary>
   );
 }

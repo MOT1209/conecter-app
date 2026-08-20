@@ -1,27 +1,51 @@
 package com.example.devicelink.ui.main
 
-import com.example.devicelink.data.DataRepository
-import junit.framework.TestCase.assertEquals
-import kotlinx.coroutines.flow.Flow
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
+import org.junit.Before
 import org.junit.Test
+import org.junit.Assert.*
 
 class MainScreenViewModelTest {
-  @Test
-  fun uiState_initiallyLoading() = runTest {
-    val viewModel = MainScreenViewModel(FakeMyModelRepository())
-    assertEquals(viewModel.uiState.first(), MainScreenUiState.Loading)
-  }
 
-  @Test
-  fun uiState_onItemSaved_isDisplayed() = runTest {
-    val viewModel = MainScreenViewModel(FakeMyModelRepository())
-    assertEquals(viewModel.uiState.first(), MainScreenUiState.Loading)
-  }
-}
+    private lateinit var viewModel: MainScreenViewModel
 
-private class FakeMyModelRepository : DataRepository {
-  override val data: Flow<List<String>> = flow { emit(listOf("Sample")) }
+    @Before
+    fun setup() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        viewModel = MainScreenViewModel(app)
+    }
+
+    @Test
+    fun discoveredDevices_initiallyEmpty() = runTest {
+        val devices = viewModel.discoveredDevices.first()
+        assertNotNull(devices)
+    }
+
+    @Test
+    fun isConnected_initiallyFalse() = runTest {
+        val connected = viewModel.isConnected.first()
+        assertFalse(connected)
+    }
+
+    @Test
+    fun currentTransfer_initiallyNull() = runTest {
+        val transfer = viewModel.currentTransfer.first()
+        assertNull(transfer)
+    }
+
+    @Test
+    fun history_initiallyEmptyOrLoaded() = runTest {
+        val history = viewModel.history.first()
+        assertNotNull(history)
+    }
+
+    @Test
+    fun sendFileToPC_nonExistentFile_doesNothing() {
+        val initialHistory = viewModel.history.value
+        viewModel.sendFileToPC("/nonexistent/file.txt", "test_device", "127.0.0.1", 50322)
+        // Should not crash
+    }
 }

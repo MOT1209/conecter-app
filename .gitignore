@@ -1,0 +1,23 @@
+# Agent config folders (not part of the project)
+.aider-desk/
+.augment/
+.autohand/
+.bob/
+.codestudio/
+.commandcode/
+.devin/
+.kilocode/
+
+# Build outputs
+android/app/build/
+android/build/
+desktop/target/
+desktop/dist/
+desktop/node_modules/
+
+# Local data
+data/
+QA-REPORT.html
+
+# Skills lock (auto-generated)
+skills-lock.json

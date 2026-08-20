@@ -24,6 +24,7 @@ import java.io.FileOutputStream
 import java.net.Socket
 import java.security.MessageDigest
 import java.util.UUID
+import kotlinx.coroutines.Job
 
 @Serializable
 data class TransferState(
@@ -57,7 +58,22 @@ class DeviceLinkClient(
     val isConnected: StateFlow<Boolean> = _isConnected
 
     private var activeJob: Job? = null
+    private var heartbeatJob: Job? = null
     @Volatile private var isPaused = false
+
+    private val _lastReceivedClipboard = MutableStateFlow("")
+    val lastReceivedClipboard: StateFlow<String> = _lastReceivedClipboard
+
+    private val _lastReceivedLink = MutableStateFlow("")
+    val lastReceivedLink: StateFlow<String> = _lastReceivedLink
+
+    private fun getDeviceId(): String {
+        val androidId = android.provider.Settings.Secure.getString(
+            context.contentResolver,
+            android.provider.Settings.Secure.ANDROID_ID
+        ) ?: UUID.randomUUID().toString()
+        return "android_${androidId.take(8)}"
+    }
 
     fun connectToPC(ip: String, port: Int, deviceId: String, deviceName: String) {
         coroutineScope.launch {
@@ -85,6 +101,9 @@ class DeviceLinkClient(
                     }
                     send(Frame.Text(hello.toString()))
 
+                    // Start heartbeat
+                    startHeartbeat()
+
                     // Keep listening for incoming control messages
                     for (frame in incoming) {
                         if (frame is Frame.Text) {
@@ -99,6 +118,7 @@ class DeviceLinkClient(
             } finally {
                 _isConnected.value = false
                 wsSession = null
+                stopHeartbeat()
             }
         }
     }
@@ -115,7 +135,6 @@ class DeviceLinkClient(
                 val transferId = payload["transfer_id"]?.toString()?.replace("\"", "") ?: ""
                 if (accepted) {
                     Log.d(tag, "Transfer accepted, starting TCP Stream...")
-                    // Find the file we requested to send
                     val transferDetails = dbHelper.getTransferHistory().find { it["id"] == transferId }
                     if (transferDetails != null) {
                         val filePath = transferDetails["file_path"] as String
@@ -136,13 +155,149 @@ class DeviceLinkClient(
                     activeJob?.cancel()
                     _currentTransfer.value = _currentTransfer.value?.copy(status = "CANCELLED")
                 }
+            } else if (type == "HEARTBEAT_ACK") {
+                Log.d(tag, "Heartbeat acknowledged")
+            } else if (type == "CLIPBOARD_SYNC") {
+                val content = payload?.get("content")?.toString()?.replace("\"", "") ?: ""
+                Log.d(tag, "Clipboard received: ${content.take(50)}...")
+                _lastReceivedClipboard.value = content
+            } else if (type == "LINK_SHARE") {
+                val url = payload?.get("url")?.toString()?.replace("\"", "") ?: ""
+                Log.d(tag, "Link received: $url")
+                _lastReceivedLink.value = url
             }
         } catch (e: Exception) {
             Log.e(tag, "Failed to parse control message", e)
         }
     }
 
+    private fun startHeartbeat() {
+        heartbeatJob?.cancel()
+        heartbeatJob = coroutineScope.launch {
+            while (isActive) {
+                delay(15_000)
+                try {
+                    val heartbeat = buildJsonObject {
+                        put("type", "HEARTBEAT")
+                        put("device_id", getDeviceId())
+                    }
+                    wsSession?.send(Frame.Text(heartbeat.toString()))
+                } catch (e: Exception) {
+                    Log.e(tag, "Heartbeat failed", e)
+                }
+            }
+        }
+    }
+
+    private fun stopHeartbeat() {
+        heartbeatJob?.cancel()
+        heartbeatJob = null
+    }
+
+    fun sendClipboardSync(content: String) {
+        if (content.isBlank() || content.length > 1_000_000) return
+        val message = buildJsonObject {
+            put("type", "CLIPBOARD_SYNC")
+            put("device_id", getDeviceId())
+            put("timestamp", System.currentTimeMillis())
+            putJsonObject("payload") {
+                put("content", content)
+                put("content_type", "text")
+            }
+        }
+        coroutineScope.launch {
+            try {
+                wsSession?.send(Frame.Text(message.toString()))
+                Log.d(tag, "Clipboard sync sent")
+            } catch (e: Exception) {
+                Log.e(tag, "Failed to send clipboard sync", e)
+            }
+        }
+    }
+
+    fun sendLinkShare(url: String) {
+        if (url.isBlank()) return
+        val message = buildJsonObject {
+            put("type", "LINK_SHARE")
+            put("device_id", getDeviceId())
+            put("timestamp", System.currentTimeMillis())
+            putJsonObject("payload") {
+                put("url", url)
+            }
+        }
+        coroutineScope.launch {
+            try {
+                wsSession?.send(Frame.Text(message.toString()))
+                Log.d(tag, "Link share sent: $url")
+            } catch (e: Exception) {
+                Log.e(tag, "Failed to send link share", e)
+            }
+        }
+    }
+
     fun requestSendFile(file: File, ip: String, port: Int, targetDeviceId: String) {
+        val transferId = UUID.randomUUID().toString()
+        val totalSize = file.length()
+        val checksum = calculateSHA256(file)
+
+        dbHelper.insertOrUpdateTransfer(
+            transferId, targetDeviceId, "OUTGOING", file.name,
+            file.absolutePath, totalSize, checksum, "CONNECTING", 0.0, 0
+        )
+
+        _currentTransfer.value = TransferState(
+            id = transferId,
+            fileName = file.name,
+            fileSize = totalSize,
+            bytesTransferred = 0,
+            progress = 0.0,
+            speedMbps = 0.0,
+            status = "CONNECTING"
+        )
+
+        val requestJson = buildJsonObject {
+            put("type", "TRANSFER_REQUEST")
+            put("timestamp", System.currentTimeMillis())
+            putJsonObject("payload") {
+                put("transfer_id", transferId)
+                put("sender_device_id", getDeviceId())
+                put("total_files", 1)
+                put("total_size_bytes", totalSize)
+                putJsonArray("files") {
+                    add(buildJsonObject {
+                        put("file_id", transferId)
+                        put("file_name", file.name)
+                        put("file_size", totalSize)
+                        put("checksum_sha256", checksum)
+                        put("is_directory", false)
+                    })
+                }
+            }
+        }
+        val requestMessage = requestJson.toString()
+
+        coroutineScope.launch {
+            wsSession?.let { session ->
+                try {
+                    session.send(Frame.Text(requestMessage))
+                    Log.d(tag, "Sent transfer request over WebSocket")
+                } catch (e: Exception) {
+                    Log.e(tag, "Failed to send request", e)
+                    _currentTransfer.value = _currentTransfer.value?.copy(status = "FAILED")
+                }
+            } ?: run {
+                Log.e(tag, "WebSocket is not connected")
+                _currentTransfer.value = _currentTransfer.value?.copy(status = "FAILED")
+            }
+        }
+    }
+
+    fun close() {
+        activeJob?.cancel()
+        stopHeartbeat()
+        runCatching { client.close() }
+        coroutineScope.cancel()
+    }
         val transferId = UUID.randomUUID().toString()
         val totalSize = file.length()
         val checksum = calculateSHA256(file)
