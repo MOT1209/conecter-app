@@ -1,0 +1,203 @@
+package com.example.devicelink.network
+
+import android.content.Context
+import android.util.Log
+import com.example.devicelink.data.db.DatabaseHelper
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.io.File
+import java.io.FileOutputStream
+import java.net.ServerSocket
+import java.net.Socket
+import java.security.MessageDigest
+
+private const val TAG = "TcpReceiver"
+private const val TCP_PORT = 50322
+private const val CHUNK_SIZE_LIMIT = 4 * 1024 * 1024 // 4 MB guard
+
+class TcpReceiver(
+    private val context: Context,
+    private val dbHelper: DatabaseHelper,
+) {
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+    private val _incomingTransfer = MutableStateFlow<TransferState?>(null)
+    val incomingTransfer: StateFlow<TransferState?> = _incomingTransfer
+
+    @Volatile private var serverSocket: ServerSocket? = null
+    @Volatile private var running = false
+
+    fun start() {
+        if (running) return
+        running = true
+        scope.launch { listenLoop() }
+    }
+
+    fun stop() {
+        running = false
+        runCatching { serverSocket?.close() }
+        scope.cancel()
+    }
+
+    private suspend fun listenLoop() {
+        try {
+            val ss = ServerSocket(TCP_PORT)
+            serverSocket = ss
+            Log.d(TAG, "TCP receiver listening on port $TCP_PORT")
+
+            while (running) {
+                val client = withContext(Dispatchers.IO) { ss.accept() }
+                scope.launch { handleConnection(client) }
+            }
+        } catch (e: Exception) {
+            if (running) Log.e(TAG, "TCP server error", e)
+        }
+    }
+
+    private suspend fun handleConnection(socket: Socket) = withContext(Dispatchers.IO) {
+        Log.d(TAG, "Incoming TCP connection from ${socket.inetAddress.hostAddress}")
+        try {
+            val ins = socket.getInputStream()
+
+            // ── Read transfer_id (36 ASCII bytes) ────────────────────────────
+            val idBuf = ByteArray(36)
+            var read = 0
+            while (read < 36) {
+                val n = ins.read(idBuf, read, 36 - read)
+                if (n < 0) { Log.e(TAG, "EOF reading transfer_id"); return@withContext }
+                read += n
+            }
+            val transferId = String(idBuf, Charsets.US_ASCII)
+            Log.d(TAG, "Receiving file for transfer_id=$transferId")
+
+            // ── Prepare output file ───────────────────────────────────────────
+            val downloadsDir = File(context.getExternalFilesDir(null), "DeviceLink").also { it.mkdirs() }
+            // We'll rename once we know the final filename (stored in header or use transferId as temp)
+            val tempFile = File(downloadsDir, "incoming_$transferId.tmp")
+            val fos = FileOutputStream(tempFile)
+
+            var totalReceived = 0L
+            var chunkIndex = 0
+            val header = ByteArray(8)
+
+            _incomingTransfer.value = TransferState(
+                id = transferId, fileName = "جارٍ الاستقبال...",
+                fileSize = 0, bytesTransferred = 0, progress = 0.0,
+                speedMbps = 0.0, status = "TRANSFERRING"
+            )
+
+            val startTime = System.currentTimeMillis()
+
+            while (true) {
+                // Read 8-byte frame header
+                val hRead = ins.readNBytes(header, 0, 8)
+                if (hRead < 8) break // end of stream
+
+                val idx     = header.toInt32BE(0)
+                val dataLen = header.toInt32BE(4)
+
+                if (dataLen <= 0 || dataLen > CHUNK_SIZE_LIMIT) {
+                    Log.e(TAG, "Suspicious dataLen=$dataLen at chunk #$idx, aborting")
+                    break
+                }
+
+                val data = ins.readNBytes(dataLen)
+                if (data.size < dataLen) { Log.e(TAG, "Truncated data on chunk #$idx"); break }
+
+                val checksumBuf = ins.readNBytes(32)
+                if (checksumBuf.size < 32) { Log.e(TAG, "Truncated checksum on chunk #$idx"); break }
+
+                // Verify SHA-256
+                val md = MessageDigest.getInstance("SHA-256")
+                val computed = md.digest(data)
+                if (!computed.contentEquals(checksumBuf)) {
+                    Log.e(TAG, "Checksum mismatch on chunk #$idx — aborting")
+                    fos.close()
+                    tempFile.delete()
+                    _incomingTransfer.value = _incomingTransfer.value?.copy(status = "FAILED")
+                    return@withContext
+                }
+
+                fos.write(data)
+                totalReceived += dataLen
+                chunkIndex++
+
+                val elapsed = (System.currentTimeMillis() - startTime) / 1000.0
+                val speed = if (elapsed > 0) (totalReceived * 8.0) / (elapsed * 1024 * 1024) else 0.0
+
+                _incomingTransfer.value = _incomingTransfer.value?.copy(
+                    bytesTransferred = totalReceived,
+                    speedMbps = speed
+                )
+            }
+
+            fos.close()
+
+            // Rename temp file to a clean name
+            val finalFile = resolveUniquePath(downloadsDir, "received_$transferId")
+            tempFile.renameTo(finalFile)
+
+            dbHelper.insertOrUpdateTransfer(
+                id = transferId,
+                deviceId = null,
+                direction = "INCOMING",
+                fileName = finalFile.name,
+                filePath = finalFile.absolutePath,
+                fileSize = totalReceived,
+                checksum = null,
+                status = "COMPLETED",
+                progress = 1.0,
+                bytesTransferred = totalReceived
+            )
+
+            _incomingTransfer.value = _incomingTransfer.value?.copy(
+                fileName = finalFile.name,
+                fileSize = totalReceived,
+                bytesTransferred = totalReceived,
+                progress = 1.0,
+                status = "COMPLETED"
+            )
+
+            Log.d(TAG, "File received: ${finalFile.absolutePath} ($totalReceived bytes)")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error receiving file", e)
+            _incomingTransfer.value = _incomingTransfer.value?.copy(status = "FAILED")
+        } finally {
+            runCatching { socket.close() }
+        }
+    }
+
+    private fun resolveUniquePath(dir: File, baseName: String): File {
+        var candidate = File(dir, baseName)
+        var i = 1
+        while (candidate.exists()) {
+            candidate = File(dir, "${baseName}_$i")
+            i++
+        }
+        return candidate
+    }
+
+    private fun ByteArray.toInt32BE(offset: Int): Int =
+        ((this[offset].toInt() and 0xFF) shl 24) or
+        ((this[offset + 1].toInt() and 0xFF) shl 16) or
+        ((this[offset + 2].toInt() and 0xFF) shl 8) or
+        (this[offset + 3].toInt() and 0xFF)
+
+    // Blocking read of exactly n bytes (or fewer if EOF)
+    private fun java.io.InputStream.readNBytes(buf: ByteArray, off: Int, len: Int): Int {
+        var total = 0
+        while (total < len) {
+            val n = read(buf, off + total, len - total)
+            if (n < 0) break
+            total += n
+        }
+        return total
+    }
+
+    private fun java.io.InputStream.readNBytes(len: Int): ByteArray {
+        val buf = ByteArray(len)
+        readNBytes(buf, 0, len)
+        return buf
+    }
+}

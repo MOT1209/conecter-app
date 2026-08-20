@@ -1,0 +1,321 @@
+import { useState, useRef, useEffect, useCallback } from 'react';
+import { Upload, Download, FolderOpen, X, Send, Wifi } from 'lucide-react';
+import { invoke } from '@tauri-apps/api/core';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import QRCode from 'qrcode';
+import { DeviceCard, Device } from '../components/DeviceCard';
+import { TransferCard, Transfer } from '../components/TransferCard';
+import { StatusBadge } from '../components/StatusBadge';
+import { useToast } from '../components/Toast';
+
+interface SystemInfo { ip: string; port: number; device_name: string; device_id: string; }
+interface Props {
+  devices: Device[];
+  transfers: Transfer[];
+  systemInfo: SystemInfo | null;
+  onRefresh: () => void;
+}
+
+type DropState = 'empty' | 'hover' | 'filled' | 'error';
+
+interface SelectedFile {
+  name: string;
+  path: string;
+  size: number;
+}
+
+export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) {
+  const { toast } = useToast();
+  const [dropState, setDropState] = useState<DropState>('empty');
+  const [selectedFiles, setSelectedFiles] = useState<SelectedFile[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [sending, setSending] = useState(false);
+
+  const activeTransfers = transfers.filter(t => t.status === 'transferring' || t.status === 'paused');
+  const recentTransfers = transfers.slice(0, 5);
+  const connectedDevices = devices.filter(d => d.status === 'online');
+
+  // Generate QR locally — no external API
+  useEffect(() => {
+    if (!systemInfo) return;
+    const payload = JSON.stringify({
+      id: systemInfo.device_id,
+      ip: systemInfo.ip,
+      port: systemInfo.port,
+    });
+    QRCode.toDataURL(payload, {
+      width: 180, margin: 1,
+      color: { dark: '#2563EB', light: '#FFFFFF' },
+    }).then(setQrDataUrl).catch(() => {});
+  }, [systemInfo]);
+
+  // Open Tauri file picker (gets real filesystem paths)
+  const pickFiles = useCallback(async () => {
+    try {
+      const result = await openDialog({
+        multiple: true,
+        directory: false,
+      });
+      if (!result) return;
+      const paths = Array.isArray(result) ? result : [result];
+      if (paths.length === 0) return;
+
+      const files: SelectedFile[] = paths.map(p => ({
+        name: p.split(/[\\/]/).pop() ?? p,
+        path: p,
+        size: 0, // Size fetched lazily; not critical for send flow
+      }));
+      setSelectedFiles(prev => [...prev, ...files]);
+      setDropState('filled');
+    } catch (e) {
+      console.error('File picker error:', e);
+    }
+  }, []);
+
+  const removeFile = (idx: number) => {
+    const next = selectedFiles.filter((_, i) => i !== idx);
+    setSelectedFiles(next);
+    if (next.length === 0) setDropState('empty');
+  };
+
+  const sendFiles = async () => {
+    if (!selectedDeviceId) { toast('اختر جهازاً للإرسال', 'warning'); return; }
+    const device = devices.find(d => d.id === selectedDeviceId);
+    if (!device) { toast('الجهاز غير متاح', 'error'); return; }
+
+    setSending(true);
+    let successCount = 0;
+    let failCount = 0;
+
+    for (const file of selectedFiles) {
+      try {
+        await invoke<string>('send_file', {
+          filePath: file.path,
+          deviceIp: (device as any).ip,
+          deviceTcpPort: (device as any).tcpPort,
+        });
+        successCount++;
+      } catch (err) {
+        console.error('send_file error:', err);
+        failCount++;
+        toast(`فشل إرسال ${file.name}: ${err}`, 'error');
+      }
+    }
+
+    setSending(false);
+    setSelectedFiles([]);
+    setDropState('empty');
+    onRefresh();
+
+    if (successCount > 0) {
+      toast(`تم إرسال ${successCount} ملف بنجاح`, 'success');
+    }
+    if (failCount > 0) {
+      toast(`فشل إرسال ${failCount} ملف`, 'error');
+    }
+  };
+
+  return (
+    <div className="dashboard">
+      {/* Connection Banner */}
+      {connectedDevices.length > 0 ? (
+        <div className="connection-banner connection-banner--connected">
+          <Wifi size={16} />
+          <span>متصل · {connectedDevices[0].name} · {connectedDevices[0].os}</span>
+          <StatusBadge status="online" />
+        </div>
+      ) : (
+        <div className="connection-banner connection-banner--disconnected">
+          <Wifi size={16} />
+          <span>لا يوجد جهاز متصل · في انتظار الاتصال...</span>
+          <StatusBadge status="offline" />
+        </div>
+      )}
+
+      <div className="dashboard__grid">
+        {/* Left Column */}
+        <div className="dashboard__left">
+          <div className="dashboard__actions">
+            <button className="dashboard__action-btn btn btn-primary btn-lg" onClick={pickFiles}>
+              <Upload size={20} /> اختيار ملفات
+            </button>
+            <button className="dashboard__action-btn btn btn-secondary btn-lg">
+              <Download size={20} /> استقبال
+            </button>
+          </div>
+
+          {/* QR Pairing — generated locally */}
+          <div className="card qr-card">
+            <div className="section-title">ربط جهاز جديد</div>
+            <p className="text-secondary" style={{ font: 'var(--type-body-sm)', marginBottom: 12 }}>
+              امسح هذا الرمز بتطبيق DeviceLink على هاتفك
+            </p>
+            <div className="qr-wrapper">
+              {qrDataUrl
+                ? <img src={qrDataUrl} alt="QR Code" className="qr-img" />
+                : <div className="qr-placeholder"><div className="spinner" /></div>
+              }
+            </div>
+            {systemInfo && (
+              <>
+                <div className="qr-code-label">كود الاقتران</div>
+                <div className="qr-code-value mono">
+                  {systemInfo.device_id.slice(0, 4).toUpperCase()}-{systemInfo.device_id.slice(4, 8).toUpperCase()}
+                </div>
+                <div className="qr-ip text-secondary">
+                  {systemInfo.ip}:{systemInfo.port}
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Connected Devices */}
+          {connectedDevices.length > 0 && (
+            <div>
+              <div className="section-title">الأجهزة المتصلة ({connectedDevices.length})</div>
+              <div className="devices-list">
+                {connectedDevices.map(d => (
+                  <DeviceCard
+                    key={d.id}
+                    device={d}
+                    selected={selectedDeviceId === d.id}
+                    onConnect={() => setSelectedDeviceId(d.id === selectedDeviceId ? null : d.id)}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Right Column */}
+        <div className="dashboard__right">
+          {/* Drop Zone / File Selection Area */}
+          <div
+            className={`drop-zone drop-zone--${dropState}`}
+            onDragOver={e => { e.preventDefault(); if (dropState !== 'filled') setDropState('hover'); }}
+            onDragLeave={() => { if (dropState === 'hover') setDropState('empty'); }}
+            onDrop={e => {
+              e.preventDefault();
+              // With Tauri v2, drag-dropped files don't expose filesystem paths via web API.
+              // Guide user to use the file picker button instead.
+              toast('استخدم زر "اختيار ملفات" للوصول للمسار الحقيقي للملفات', 'info');
+              setDropState('empty');
+            }}
+            onClick={() => dropState === 'empty' && pickFiles()}
+          >
+            {dropState === 'empty' && (
+              <div className="drop-zone__empty">
+                <FolderOpen size={40} className="drop-zone__icon" />
+                <span className="drop-zone__title">اختر ملفات للإرسال</span>
+                <span className="drop-zone__sub text-secondary">اضغط هنا أو استخدم زر "اختيار ملفات"</span>
+              </div>
+            )}
+
+            {dropState === 'hover' && (
+              <div className="drop-zone__hover">
+                <Upload size={40} className="drop-zone__icon" />
+                <span className="drop-zone__title">أفلت الملفات هنا</span>
+              </div>
+            )}
+
+            {dropState === 'filled' && (
+              <div className="drop-zone__files">
+                <div className="drop-zone__chips">
+                  {selectedFiles.map((f, i) => (
+                    <div key={i} className="file-chip">
+                      <span className="file-chip__name" title={f.path}>{f.name}</span>
+                      <button
+                        className="btn-icon"
+                        style={{ width: 20, height: 20 }}
+                        onClick={e => { e.stopPropagation(); removeFile(i); }}
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    onClick={e => { e.stopPropagation(); pickFiles(); }}
+                  >
+                    <FolderOpen size={14} /> إضافة
+                  </button>
+                </div>
+                <div className="drop-zone__send-row">
+                  <select
+                    className="input"
+                    style={{ flex: 1 }}
+                    value={selectedDeviceId ?? ''}
+                    onChange={e => setSelectedDeviceId(e.target.value || null)}
+                    onClick={e => e.stopPropagation()}
+                  >
+                    <option value="">اختر جهازاً...</option>
+                    {connectedDevices.map(d => (
+                      <option key={d.id} value={d.id}>{d.name}</option>
+                    ))}
+                  </select>
+                  <button
+                    className="btn btn-primary"
+                    onClick={e => { e.stopPropagation(); sendFiles(); }}
+                    disabled={sending}
+                  >
+                    <Send size={16} />
+                    {sending ? 'جارٍ الإرسال...' : 'إرسال'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {dropState === 'error' && (
+              <div className="drop-zone__error">
+                <X size={32} style={{ color: 'var(--color-error)' }} />
+                <span className="drop-zone__title" style={{ color: 'var(--color-error)' }}>
+                  لا يمكن قراءة الملفات
+                </span>
+                <button className="btn btn-secondary btn-sm" onClick={() => setDropState('empty')}>
+                  إعادة المحاولة
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Active Transfers */}
+          {activeTransfers.length > 0 && (
+            <div>
+              <div className="section-title">النقل الجاري</div>
+              {activeTransfers.map(t => <TransferCard key={t.id} transfer={t} />)}
+            </div>
+          )}
+
+          {/* Recent Transfers */}
+          <div>
+            <div className="section-title">آخر عمليات النقل</div>
+            {recentTransfers.length === 0 ? (
+              <div className="empty-state">
+                <div className="empty-state-title">لا توجد عمليات نقل بعد</div>
+                <div className="empty-state-desc">اختر ملفاً وجهازاً للبدء</div>
+              </div>
+            ) : (
+              <div className="transfers-table">
+                {recentTransfers.map(t => (
+                  <div key={t.id} className="transfers-table__row">
+                    <span className="transfers-table__name" title={t.fileName}>{t.fileName}</span>
+                    <span className="transfers-table__size text-secondary">
+                      {t.fileSize >= 1e6
+                        ? `${(t.fileSize / 1e6).toFixed(1)} MB`
+                        : `${(t.fileSize / 1e3).toFixed(0)} KB`}
+                    </span>
+                    <span className="transfers-table__device text-secondary">{t.deviceName}</span>
+                    <StatusBadge status={t.status as any} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
