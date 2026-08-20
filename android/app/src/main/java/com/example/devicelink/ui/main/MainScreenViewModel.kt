@@ -21,10 +21,12 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     val linkClient               = DeviceLinkClient(application, dbHelper)
     private val tcpReceiver      = TcpReceiver(application, dbHelper)
 
-    val discoveredDevices: StateFlow<List<DiscoveredDevice>> = discoveryManager.discoveredDevices
-    val currentTransfer:   StateFlow<TransferState?>         = linkClient.currentTransfer
-    val isConnected:       StateFlow<Boolean>                = linkClient.isConnected
-    val incomingTransfer:  StateFlow<TransferState?>         = tcpReceiver.incomingTransfer
+    val discoveredDevices:       StateFlow<List<DiscoveredDevice>> = discoveryManager.discoveredDevices
+    val currentTransfer:         StateFlow<TransferState?>         = linkClient.currentTransfer
+    val isConnected:             StateFlow<Boolean>                = linkClient.isConnected
+    val incomingTransfer:        StateFlow<TransferState?>         = tcpReceiver.incomingTransfer
+    val lastReceivedClipboard:   StateFlow<String?>               = linkClient.lastReceivedClipboard
+    val lastReceivedLink:        StateFlow<String?>               = linkClient.lastReceivedLink
 
     private val _history = MutableStateFlow<List<Map<String, Any>>>(emptyList())
     val history: StateFlow<List<Map<String, Any>>> = _history.asStateFlow()

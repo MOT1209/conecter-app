@@ -291,7 +291,7 @@ fun ActiveTransferCard(
                 }
             } else if (transfer.status == "TRANSFERRING") {
                 TextButton(onClick = onPause) {
-                    Icon(Icons.Default.Warning, contentDescription = "Pause", tint = PurpleAccent)
+                    Icon(Icons.Default.Pause, contentDescription = "Pause", tint = PurpleAccent)
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("إيقاف مؤقت", color = PurpleAccent)
                 }

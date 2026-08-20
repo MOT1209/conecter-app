@@ -73,7 +73,7 @@ class TcpReceiver(
 
             // ── Prepare output file ───────────────────────────────────────────
             val downloadsDir = File(context.getExternalFilesDir(null), "DeviceLink").also { it.mkdirs() }
-            // We'll rename once we know the final filename (stored in header or use transferId as temp)
+            val originalName = pendingTransferNames.remove(transferId)
             val tempFile = File(downloadsDir, "incoming_$transferId.tmp")
             val fos = FileOutputStream(tempFile)
 
@@ -134,8 +134,8 @@ class TcpReceiver(
 
             fos.close()
 
-            // Rename temp file to a clean name
-            val finalFile = resolveUniquePath(downloadsDir, "received_$transferId")
+            // Rename temp file using original filename (or fallback to transferId)
+            val finalFile = resolveUniquePath(downloadsDir, originalName ?: "received_$transferId")
             tempFile.renameTo(finalFile)
 
             dbHelper.insertOrUpdateTransfer(

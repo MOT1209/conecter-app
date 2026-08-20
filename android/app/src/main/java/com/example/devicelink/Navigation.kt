@@ -84,7 +84,7 @@ fun MainNavigation() {
             entry<QRPairing> {
                 QRPairingScreen(
                     qrData      = "",
-                    pairingCode = "A3F7-9K2M",
+                    pairingCode = "",
                     onBack      = { backStack.removeLastOrNull() },
                     onRefresh   = {},
                 )

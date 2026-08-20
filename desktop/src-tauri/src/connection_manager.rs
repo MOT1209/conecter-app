@@ -252,7 +252,7 @@ impl ConnectionManager {
     }
 
     /// Mark connection as lost and start reconnection
-    pub fn on_disconnect(&self, device_id: &str) -> bool {
+    pub fn on_disconnect(&self, device_id: &str) -> Option<u64> {
         // Update connection state
         if let Some(conn) = self.connections.lock().unwrap().get_mut(device_id) {
             conn.state = ConnectionState::Reconnecting;

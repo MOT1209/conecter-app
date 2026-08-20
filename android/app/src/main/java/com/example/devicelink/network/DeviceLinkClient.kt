@@ -37,6 +37,8 @@ data class TransferState(
     val status: String // "CONNECTING", "TRANSFERRING", "PAUSED", "COMPLETED", "FAILED"
 )
 
+internal val pendingTransferNames = java.util.concurrent.ConcurrentHashMap<String, String>()
+
 class DeviceLinkClient(
     private val context: Context,
     private val dbHelper: DatabaseHelper
@@ -275,6 +277,7 @@ class DeviceLinkClient(
             }
         }
         val requestMessage = requestJson.toString()
+        pendingTransferNames[transferId] = file.name
 
         coroutineScope.launch {
             wsSession?.let { session ->
@@ -297,62 +300,6 @@ class DeviceLinkClient(
         stopHeartbeat()
         runCatching { client.close() }
         coroutineScope.cancel()
-    }
-        val transferId = UUID.randomUUID().toString()
-        val totalSize = file.length()
-        val checksum = calculateSHA256(file)
-
-        dbHelper.insertOrUpdateTransfer(
-            transferId, targetDeviceId, "OUTGOING", file.name,
-            file.absolutePath, totalSize, checksum, "CONNECTING", 0.0, 0
-        )
-
-        _currentTransfer.value = TransferState(
-            id = transferId,
-            fileName = file.name,
-            fileSize = totalSize,
-            bytesTransferred = 0,
-            progress = 0.0,
-            speedMbps = 0.0,
-            status = "CONNECTING"
-        )
-
-        // Use structured JSON builder to prevent injection via file names
-        val requestJson = buildJsonObject {
-            put("type", "TRANSFER_REQUEST")
-            put("timestamp", System.currentTimeMillis())
-            putJsonObject("payload") {
-                put("transfer_id", transferId)
-                put("sender_device_id", "phone_device")
-                put("total_files", 1)
-                put("total_size_bytes", totalSize)
-                putJsonArray("files") {
-                    add(buildJsonObject {
-                        put("file_id", transferId)
-                        put("file_name", file.name)
-                        put("file_size", totalSize)
-                        put("checksum_sha256", checksum)
-                        put("is_directory", false)
-                    })
-                }
-            }
-        }
-        val requestMessage = requestJson.toString()
-
-        coroutineScope.launch {
-            wsSession?.let { session ->
-                try {
-                    session.send(Frame.Text(requestMessage))
-                    Log.d(tag, "Sent transfer request over WebSocket")
-                } catch (e: Exception) {
-                    Log.e(tag, "Failed to send request", e)
-                    _currentTransfer.value = _currentTransfer.value?.copy(status = "FAILED")
-                }
-            } ?: run {
-                Log.e(tag, "WebSocket is not connected")
-                _currentTransfer.value = _currentTransfer.value?.copy(status = "FAILED")
-            }
-        }
     }
 
     private fun startTcpSendStream(ip: String, port: Int, transferId: String, file: File) {
@@ -477,12 +424,6 @@ class DeviceLinkClient(
         }
     }
 
-    fun close() {
-        activeJob?.cancel()
-        runCatching { client.close() }
-        coroutineScope.cancel()
-    }
-
     private fun calculateSHA256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val fis = FileInputStream(file)
@@ -503,8 +444,4 @@ class DeviceLinkClient(
             value.toByte()
         )
     }
-}
-
-private val DispatchScope = CoroutineExceptionHandler { _, throwable ->
-    Log.e("DeviceLinkClient", "Coroutine exception", throwable)
 }
