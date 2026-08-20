@@ -2,47 +2,55 @@ package com.example.devicelink.theme
 
 import androidx.compose.ui.graphics.Color
 
-/* ── Brand ── */
-val Primary        = Color(0xFF2563EB)
-val PrimaryHover   = Color(0xFF1D4ED8)
-val Primary10      = Color(0x1A2563EB)
-val Secondary      = Color(0xFF0D9488)
+/* ── Brand Accent (Cyan-Teal) ── */
+val Accent          = Color(0xFF00BFA5)
+val AccentDim       = Color(0xFF007F6E)
+val AccentGlow      = Color(0x2600BFA5)
+val AccentLight     = Color(0xFF009E89)  // light mode version
 
 /* ── Light Mode ── */
-val BgLight        = Color(0xFFF8FAFC)
-val SurfaceLight   = Color(0xFFFFFFFF)
-val Surface2Light  = Color(0xFFF1F5F9)
-val BorderLight    = Color(0xFFE2E8F0)
-val TextPrimL      = Color(0xFF0F172A)
-val TextSecL       = Color(0xFF64748B)
-val TextDisL       = Color(0xFFCBD5E1)
+val BgLight         = Color(0xFFF1F5FB)
+val SurfaceLight    = Color(0xFFFFFFFF)
+val Surface2Light   = Color(0xFFE4ECF7)
+val BorderLight     = Color(0xFFC8D6E8)
+val TextPrimL       = Color(0xFF0B1120)
+val TextSecL        = Color(0xFF3A5070)
+val TextDisL        = Color(0xFF7A94B0)
 
 /* ── Dark Mode ── */
-val BgDark         = Color(0xFF0F172A)
-val SurfaceDark    = Color(0xFF1E293B)
-val Surface2Dark   = Color(0xFF334155)
-val BorderDark     = Color(0xFF334155)
-val TextPrimD      = Color(0xFFF1F5F9)
-val TextSecD       = Color(0xFF94A3B8)
-val TextDisD       = Color(0xFF475569)
+val BgDark          = Color(0xFF0B1120)
+val SurfaceDark     = Color(0xFF131D30)
+val Surface2Dark    = Color(0xFF1E2D48)
+val BorderDark      = Color(0xFF253550)
+val TextPrimD       = Color(0xFFE2E8F4)
+val TextSecD        = Color(0xFF8CA0BC)
+val TextDisD        = Color(0xFF4E6280)
 
 /* ── Semantic ── */
-val Success        = Color(0xFF16A34A)
-val SuccessLight   = Color(0xFFDCFCE7)
-val SuccessDark    = Color(0x1F22C55E)
-val SuccessDarkFg  = Color(0xFF22C55E)
+val Success         = Color(0xFF22C55E)
+val SuccessFg       = Color(0xFF22C55E)
+val SuccessLight    = Color(0x2222C55E)
+val SuccessDark     = Color(0x2222C55E)
+val SuccessDarkFg   = Color(0xFF22C55E)
 
-val Warning        = Color(0xFFD97706)
-val WarningLight   = Color(0xFFFEF3C7)
-val WarningDark    = Color(0x1FF59E0B)
-val WarningDarkFg  = Color(0xFFF59E0B)
+val Warning         = Color(0xFFF59E0B)
+val WarningLight    = Color(0x22F59E0B)
+val WarningDark     = Color(0x22F59E0B)
+val WarningDarkFg   = Color(0xFFF59E0B)
 
-val Error          = Color(0xFFDC2626)
-val ErrorLight     = Color(0xFFFEE2E2)
-val ErrorDark      = Color(0x1FEF4444)
-val ErrorDarkFg    = Color(0xFFEF4444)
+val Error           = Color(0xFFEF4444)
+val ErrorLight      = Color(0x22EF4444)
+val ErrorDark       = Color(0x22EF4444)
+val ErrorDarkFg     = Color(0xFFEF4444)
 
-val Info           = Color(0xFF0284C7)
-val InfoLight      = Color(0xFFE0F2FE)
-val InfoDark       = Color(0x1F38BDF8)
-val InfoDarkFg     = Color(0xFF38BDF8)
+val Info            = Color(0xFF60A5FA)
+val InfoLight       = Color(0x2260A5FA)
+val InfoDark        = Color(0x2260A5FA)
+val InfoDarkFg      = Color(0xFF60A5FA)
+
+/* ── Legacy aliases (used in existing screens) ── */
+val Primary         = Accent
+val PrimaryHover    = AccentDim
+val Primary10       = AccentGlow
+val Secondary       = Accent
+val PurpleAccent    = Accent  // was purple, now unified to accent teal

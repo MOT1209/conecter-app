@@ -49,7 +49,7 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) 
     });
     QRCode.toDataURL(payload, {
       width: 180, margin: 1,
-      color: { dark: '#2563EB', light: '#FFFFFF' },
+      color: { dark: '#00BFA5', light: '#FFFFFF' },
     }).then(setQrDataUrl).catch(() => {});
   }, [systemInfo]);
 
