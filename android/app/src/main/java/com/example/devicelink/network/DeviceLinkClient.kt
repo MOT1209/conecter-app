@@ -14,7 +14,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -54,7 +57,7 @@ class DeviceLinkClient(
     val isConnected: StateFlow<Boolean> = _isConnected
 
     private var activeJob: Job? = null
-    private var isPaused = false
+    @Volatile private var isPaused = false
 
     fun connectToPC(ip: String, port: Int, deviceId: String, deviceName: String) {
         coroutineScope.launch {
@@ -63,13 +66,24 @@ class DeviceLinkClient(
                 client.webSocket(host = ip, port = port, path = "/control") {
                     wsSession = this
                     _isConnected.value = true
-                    dbHelper.insertDevice(deviceId, deviceName, "WINDOWS", "MOCK_PUBLIC_KEY")
+                    dbHelper.insertDevice(deviceId, deviceName, "WINDOWS", "")
                     
                     Log.d(tag, "WebSocket connection established")
 
-                    // Announce ourselves so Desktop can track our IP + TCP port
-                    val hello = """{"type":"HELLO","device_id":"android_${android.os.Build.SERIAL.take(8)}","device_name":"${android.os.Build.MODEL}","tcp_port":50322}"""
-                    send(Frame.Text(hello))
+                    // Announce ourselves — use ANDROID_ID (no hardware serial)
+                    val androidId = android.provider.Settings.Secure.getString(
+                        context.contentResolver,
+                        android.provider.Settings.Secure.ANDROID_ID
+                    ) ?: java.util.UUID.randomUUID().toString()
+                    val deviceName = android.os.Build.MODEL
+                        .replace("\\", "").replace("\"", "").replace("\n", "")
+                    val hello = buildJsonObject {
+                        put("type", "HELLO")
+                        put("device_id", "android_${androidId.take(8)}")
+                        put("device_name", deviceName)
+                        put("tcp_port", 50322)
+                    }
+                    send(Frame.Text(hello.toString()))
 
                     // Keep listening for incoming control messages
                     for (frame in incoming) {
@@ -130,7 +144,6 @@ class DeviceLinkClient(
 
     fun requestSendFile(file: File, ip: String, port: Int, targetDeviceId: String) {
         val transferId = UUID.randomUUID().toString()
-        val fileId = UUID.randomUUID().toString()
         val totalSize = file.length()
         val checksum = calculateSHA256(file)
 
@@ -149,27 +162,27 @@ class DeviceLinkClient(
             status = "CONNECTING"
         )
 
-        val requestMessage = """
-            {
-              "type": "TRANSFER_REQUEST",
-              "timestamp": ${System.currentTimeMillis()},
-              "payload": {
-                "transfer_id": "$transferId",
-                "sender_device_id": "phone_device",
-                "total_files": 1,
-                "total_size_bytes": $totalSize,
-                "files": [
-                  {
-                    "file_id": "$fileId",
-                    "file_name": "${file.name}",
-                    "file_size": $totalSize,
-                    "checksum_sha256": "$checksum",
-                    "is_directory": false
-                  }
-                ]
-              }
+        // Use structured JSON builder to prevent injection via file names
+        val requestJson = buildJsonObject {
+            put("type", "TRANSFER_REQUEST")
+            put("timestamp", System.currentTimeMillis())
+            putJsonObject("payload") {
+                put("transfer_id", transferId)
+                put("sender_device_id", "phone_device")
+                put("total_files", 1)
+                put("total_size_bytes", totalSize)
+                putJsonArray("files") {
+                    add(buildJsonObject {
+                        put("file_id", transferId)
+                        put("file_name", file.name)
+                        put("file_size", totalSize)
+                        put("checksum_sha256", checksum)
+                        put("is_directory", false)
+                    })
+                }
             }
-        """.trimIndent()
+        }
+        val requestMessage = requestJson.toString()
 
         coroutineScope.launch {
             wsSession?.let { session ->
@@ -296,19 +309,23 @@ class DeviceLinkClient(
 
     private fun sendControlMessage(action: String) {
         val transferId = _currentTransfer.value?.id ?: return
-        val controlMessage = """
-            {
-              "type": "TRANSFER_CONTROL",
-              "timestamp": ${System.currentTimeMillis()},
-              "payload": {
-                "transfer_id": "$transferId",
-                "action": "$action"
-              }
+        val controlJson = buildJsonObject {
+            put("type", "TRANSFER_CONTROL")
+            put("timestamp", System.currentTimeMillis())
+            putJsonObject("payload") {
+                put("transfer_id", transferId)
+                put("action", action)
             }
-        """.trimIndent()
-        coroutineScope.launch {
-            wsSession?.send(Frame.Text(controlMessage))
         }
+        coroutineScope.launch {
+            wsSession?.send(Frame.Text(controlJson.toString()))
+        }
+    }
+
+    fun close() {
+        activeJob?.cancel()
+        runCatching { client.close() }
+        coroutineScope.cancel()
     }
 
     private fun calculateSHA256(file: File): String {

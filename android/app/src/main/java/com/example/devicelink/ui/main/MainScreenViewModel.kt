@@ -69,5 +69,6 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         super.onCleared()
         discoveryManager.stopDiscovery()
         tcpReceiver.stop()
+        linkClient.close()
     }
 }

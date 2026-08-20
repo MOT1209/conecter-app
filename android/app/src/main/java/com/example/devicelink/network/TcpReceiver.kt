@@ -169,11 +169,21 @@ class TcpReceiver(
     }
 
     private fun resolveUniquePath(dir: File, baseName: String): File {
-        var candidate = File(dir, baseName)
+        // Security: strip any path components from baseName
+        val safeName = File(baseName).name.ifBlank { "received_file" }
+        var candidate = File(dir, safeName)
         var i = 1
         while (candidate.exists()) {
-            candidate = File(dir, "${baseName}_$i")
+            candidate = File(dir, "${safeName}_$i")
             i++
+        }
+        // Path traversal guard: ensure final path stays inside downloadsDir
+        val canonicalDir = dir.canonicalPath
+        val canonicalCandidate = candidate.canonicalPath
+        if (!canonicalCandidate.startsWith(canonicalDir + File.separator) &&
+            canonicalCandidate != canonicalDir) {
+            Log.e(TAG, "[SECURITY] Path traversal blocked: $canonicalCandidate")
+            return File(dir, "safe_${java.util.UUID.randomUUID()}")
         }
         return candidate
     }

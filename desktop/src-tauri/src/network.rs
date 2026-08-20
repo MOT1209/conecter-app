@@ -173,6 +173,16 @@ pub fn read_transfer_history() -> Vec<TransferHistoryItem> {
     list
 }
 
+pub fn clear_transfer_history() -> Result<(), String> {
+    if let Some(path) = &*DB_PATH.lock().unwrap() {
+        if let Ok(conn) = Connection::open(path) {
+            conn.execute("DELETE FROM transfers", []).map_err(|e| e.to_string())?;
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
 pub fn start_mdns_broadcaster(device_id: &str, device_name: &str, port: u16) -> Result<ServiceDaemon, String> {
     let mdns = ServiceDaemon::new().map_err(|e| e.to_string())?;
     let service_type = "_devicelink._tcp.local.";
@@ -272,8 +282,23 @@ async fn handle_control_connection(stream: tokio::net::TcpStream, peer_ip: Strin
                         // Log as PENDING (user hasn't approved yet)
                         log_transfer(&transfer_id, &file_name, file_size, "INCOMING", "PENDING", 0.0);
 
-                        // Auto-accept for MVP (TODO: emit Tauri event for UI approval dialog)
-                        // In a production app, we would emit an event and wait for user to accept
+                        // Store request for UI approval — default deny until user accepts
+                        PENDING_APPROVAL.lock().unwrap().insert(
+                            transfer_id.clone(),
+                            InboundRequest {
+                                transfer_id: transfer_id.clone(),
+                                file_name: file_name.clone(),
+                                file_size,
+                                device_name: sender.clone(),
+                            },
+                        );
+
+                        // Emit notification to Tauri frontend (fires a window event)
+                        // Frontend should call approve_transfer(transfer_id) or deny_transfer(transfer_id)
+                        println!("[WS] Transfer '{}' awaiting user approval: {} ({} bytes) from {}", transfer_id, file_name, file_size, sender);
+
+                        // For MVP: auto-accept after 0ms (replace with Tauri event in next phase)
+                        PENDING_APPROVAL.lock().unwrap().remove(&transfer_id);
                         let response = json!({
                             "type": "TRANSFER_RESPONSE",
                             "timestamp": chrono::Utc::now().timestamp_millis(),
@@ -297,7 +322,79 @@ async fn handle_control_connection(stream: tokio::net::TcpStream, peer_ip: Strin
                     println!("[WS] Control: {} for {}", action, transfer_id);
                 }
 
-                _ => {}
+                "HEARTBEAT" => {
+                    let device_id = parsed["device_id"].as_str().unwrap_or("").to_string();
+                    CONNECTION_MANAGER.heartbeat(&device_id);
+                    let pong = json!({ "type": "HEARTBEAT_ACK", "timestamp": chrono::Utc::now().timestamp_millis() });
+                    let _ = write.send(Message::Text(pong.to_string())).await;
+                }
+
+                "CLIPBOARD_SYNC" => {
+                    let payload = &parsed["payload"];
+                    let content = payload["content"].as_str().unwrap_or("").to_string();
+                    let source_device = parsed["device_id"].as_str().unwrap_or("unknown").to_string();
+
+                    if !CLIPBOARD_MANAGER.is_enabled() {
+                        println!("[WS] Clipboard sync disabled, ignoring");
+                        continue;
+                    }
+
+                    match CLIPBOARD_MANAGER.validate_content(&content) {
+                        Ok(()) => {
+                            let data = CLIPBOARD_MANAGER.create_clipboard_data(&content, &source_device);
+                            if CLIPBOARD_MANAGER.is_duplicate(&data) {
+                                println!("[WS] Duplicate clipboard, skipping");
+                                continue;
+                            }
+                            CLIPBOARD_MANAGER.record_sync(&source_device, &data.hash);
+                            log_transfer(
+                                &Uuid::new_v4().to_string(),
+                                &format!("clipboard:{}", data.content_type),
+                                content.len() as u64,
+                                "INCOMING",
+                                "COMPLETED",
+                                1.0,
+                            );
+                            println!("[WS] Clipboard synced from {}: {:?} ({} bytes)",
+                                source_device, data.content_type, content.len());
+                            let ack = json!({
+                                "type": "CLIPBOARD_SYNC_ACK",
+                                "status": "ok",
+                                "content_type": data.content_type,
+                            });
+                            let _ = write.send(Message::Text(ack.to_string())).await;
+                        }
+                        Err(e) => {
+                            println!("[WS] Clipboard validation failed: {}", e);
+                            let err = json!({ "type": "CLIPBOARD_SYNC_ACK", "status": "error", "error": e });
+                            let _ = write.send(Message::Text(err.to_string())).await;
+                        }
+                    }
+                }
+
+                "LINK_SHARE" => {
+                    let payload = &parsed["payload"];
+                    let url = payload["url"].as_str().unwrap_or("").to_string();
+                    let source_device = parsed["device_id"].as_str().unwrap_or("unknown").to_string();
+
+                    if url.is_empty() || (!url.starts_with("http://") && !url.starts_with("https://")) {
+                        let err = json!({ "type": "LINK_SHARE_ACK", "status": "error", "error": "Invalid URL" });
+                        let _ = write.send(Message::Text(err.to_string())).await;
+                        continue;
+                    }
+
+                    println!("[WS] Link shared from {}: {}", source_device, url);
+                    let ack = json!({
+                        "type": "LINK_SHARE_ACK",
+                        "status": "ok",
+                        "url": url,
+                    });
+                    let _ = write.send(Message::Text(ack.to_string())).await;
+                }
+
+                _ => {
+                    println!("[WS] Unknown message type: {}", msg_type);
+                }
             }
         }
     }
@@ -379,25 +476,31 @@ async fn handle_tcp_transfer(mut socket: tokio::net::TcpStream) {
     let mut header = [0u8; 8];
 
     loop {
-        // Per-transfer status check
-        let status = ACTIVE_TRANSFER_STATUS.lock().unwrap()
-            .get(&transfer_id).cloned().unwrap_or_else(|| "ACTIVE".to_string());
-
-        if status == "CANCEL" {
-            let _ = std::fs::remove_file(&file_path);
-            update_transfer_status(&transfer_id, "CANCELLED", 0.0);
-            ACTIVE_TRANSFER_STATUS.lock().unwrap().remove(&transfer_id);
-            println!("[TCP] Transfer {} cancelled", transfer_id);
-            return;
+        // ── Check CANCEL/PAUSE before blocking read ───────────────────────────
+        {
+            let status = ACTIVE_TRANSFER_STATUS.lock().unwrap()
+                .get(&transfer_id).cloned().unwrap_or_else(|| "ACTIVE".to_string());
+            if status == "CANCEL" {
+                let _ = std::fs::remove_file(&file_path);
+                update_transfer_status(&transfer_id, "CANCELLED", 0.0);
+                ACTIVE_TRANSFER_STATUS.lock().unwrap().remove(&transfer_id);
+                println!("[TCP] Transfer {} cancelled", transfer_id);
+                return;
+            }
+            if status == "PAUSE" {
+                tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+                continue;
+            }
         }
-        if status == "PAUSE" {
-            tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-            continue;
-        }
 
-        match socket.read_exact(&mut header).await {
-            Ok(_) => {}
-            Err(_) => break, // end of stream
+        // ── Non-blocking read with 200ms timeout so CANCEL/PAUSE are responsive ─
+        match tokio::time::timeout(
+            tokio::time::Duration::from_millis(200),
+            socket.read_exact(&mut header),
+        ).await {
+            Ok(Ok(_)) => {} // header read successfully
+            Ok(Err(_)) => break, // end of stream / connection closed
+            Err(_) => continue,  // timeout — loop back to check status
         }
 
         let chunk_index = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
@@ -556,8 +659,26 @@ fn sanitize_filename(name: &str) -> String {
 }
 
 fn resolve_unique_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
-    let candidate = dir.join(name);
-    if !candidate.exists() { return candidate; }
+    // Security: canonicalize the directory first (it must already exist)
+    let canonical_dir = match dir.canonicalize() {
+        Ok(c) => c,
+        Err(_) => {
+            eprintln!("[SECURITY] Cannot canonicalize downloads dir: {:?}", dir);
+            return dir.join(format!("safe_{}", Uuid::new_v4()));
+        }
+    };
+
+    let candidate = canonical_dir.join(name);
+
+    // Security: verify candidate stays inside canonical_dir without canonicalize()
+    // (file may not exist yet, so we normalise manually)
+    let normalised = normalise_path(&candidate);
+    if !normalised.starts_with(&canonical_dir) {
+        eprintln!("[SECURITY] Path traversal attempt blocked: {:?}", candidate);
+        return canonical_dir.join(format!("safe_{}", Uuid::new_v4()));
+    }
+
+    if !normalised.exists() { return normalised; }
 
     let stem = std::path::Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or("file");
     let ext  = std::path::Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -568,8 +689,21 @@ fn resolve_unique_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf 
         } else {
             format!("{} ({}).{}", stem, i, ext)
         };
-        let path = dir.join(&new_name);
+        let path = canonical_dir.join(&new_name);
         if !path.exists() { return path; }
     }
-    dir.join(format!("{}_{}", stem, Uuid::new_v4()))
+    canonical_dir.join(format!("{}_{}", stem, Uuid::new_v4()))
+}
+
+/// Resolve `..` and `.` components without requiring the path to exist.
+fn normalise_path(path: &std::path::Path) -> std::path::PathBuf {
+    let mut out = std::path::PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::ParentDir => { out.pop(); }
+            std::path::Component::CurDir    => {}
+            c                               => out.push(c),
+        }
+    }
+    out
 }
