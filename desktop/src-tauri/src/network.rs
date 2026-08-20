@@ -13,6 +13,8 @@ use futures_util::{StreamExt, SinkExt};
 use rusqlite::{Connection, params};
 use uuid::Uuid;
 use std::sync::{Arc, Mutex};
+use crate::connection_manager::{CONNECTION_MANAGER, TransportType};
+use crate::clipboard_sync::CLIPBOARD_MANAGER;
 
 // ─── Public Data Types ────────────────────────────────────────────────────────
 

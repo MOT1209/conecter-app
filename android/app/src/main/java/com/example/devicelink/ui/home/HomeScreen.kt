@@ -226,6 +226,8 @@ fun HomeScreen(
     onAddDevice: () -> Unit,
     onSettings: () -> Unit = {},
     onHistory: () -> Unit = {},
+    onClipboardSync: (String) -> Unit = {},
+    onLinkShare: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
@@ -281,6 +283,30 @@ fun HomeScreen(
                         Icon(Icons.Default.Download, null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("استقبال", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+
+            /* Clipboard & Link Actions */
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(
+                        onClick = { onClipboardSync("صورة من الحافظة") },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.ContentPaste, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("حافظة", style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        onClick = { onLinkShare("https://example.com") },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.Link, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("مشاركة رابط", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }

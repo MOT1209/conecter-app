@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { Upload, Download, FolderOpen, X, Send, Wifi } from 'lucide-react';
+import { Upload, Download, FolderOpen, X, Send, Wifi, Clipboard, Link } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { metadata } from '@tauri-apps/plugin-fs';
@@ -32,6 +32,8 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) 
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [sending, setSending] = useState(false);
+  const [clipboardContent, setClipboardContent] = useState('');
+  const [clipboardSyncEnabled, setClipboardSyncEnabled] = useState(true);
 
   const activeTransfers = transfers.filter(t => t.status === 'transferring' || t.status === 'paused');
   const recentTransfers = transfers.slice(0, 5);
@@ -50,6 +52,19 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) 
       color: { dark: '#2563EB', light: '#FFFFFF' },
     }).then(setQrDataUrl).catch(() => {});
   }, [systemInfo]);
+
+  // Handle clipboard paste
+  useEffect(() => {
+    const handlePaste = (e: ClipboardEvent) => {
+      if (!clipboardSyncEnabled) return;
+      const text = e.clipboardData?.getData('text');
+      if (text && connectedDevices.length > 0) {
+        setClipboardContent(text);
+      }
+    };
+    document.addEventListener('paste', handlePaste);
+    return () => document.removeEventListener('paste', handlePaste);
+  }, [clipboardSyncEnabled, connectedDevices]);
 
   // Open Tauri file picker (gets real filesystem paths)
   const pickFiles = useCallback(async () => {
@@ -176,6 +191,31 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) 
                   {systemInfo.ip}:{systemInfo.port}
                 </div>
               </>
+            )}
+          </div>
+
+          {/* Clipboard & Link Sharing */}
+          <div className="card">
+            <div className="section-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Clipboard size={16} /> مزامنة الحافظة
+            </div>
+            <p className="text-secondary" style={{ font: 'var(--type-body-sm)', marginBottom: 12 }}>
+              انسخ نصاً على أي جهاز وسيتم مزامنته تلقائياً
+            </p>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <div className={`toggle ${clipboardSyncEnabled ? 'toggle--on' : ''}`}
+                onClick={() => setClipboardSyncEnabled(!clipboardSyncEnabled)}>
+                <div className="toggle__thumb" />
+              </div>
+              <span style={{ font: 'var(--type-body-sm)' }}>
+                {clipboardSyncEnabled ? 'مفعّل' : 'معطّل'}
+              </span>
+            </div>
+            {clipboardContent && (
+              <div style={{ marginTop: 12, padding: '8px 12px', background: 'var(--color-surface-2)', borderRadius: 'var(--radius-md)', font: 'var(--type-body-sm)' }}>
+                <span className="text-secondary">آخر نسخة: </span>
+                {clipboardContent.slice(0, 60)}{clipboardContent.length > 60 ? '...' : ''}
+              </div>
             )}
           </div>
 

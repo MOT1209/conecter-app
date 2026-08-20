@@ -1,4 +1,4 @@
-import { Home, History, Settings, Monitor, Smartphone, Plus, Link } from 'lucide-react';
+import { Home, History, Settings, Monitor, Smartphone, Plus, Link, Clipboard } from 'lucide-react';
 import { Device } from './DeviceCard';
 
 type Page = 'dashboard' | 'history' | 'settings';

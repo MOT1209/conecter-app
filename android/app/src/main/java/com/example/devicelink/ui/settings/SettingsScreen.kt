@@ -23,6 +23,10 @@ fun SettingsScreen(onBack: () -> Unit) {
     var askBeforeReceive by remember { mutableStateOf(true) }
     var requireConfirm   by remember { mutableStateOf(true) }
     var darkTheme        by remember { mutableStateOf(true) }
+    var clipboardSync    by remember { mutableStateOf(true) }
+    var clipboardAuto    by remember { mutableStateOf(true) }
+    var autoReconnect    by remember { mutableStateOf(true) }
+    var bluetoothFallback by remember { mutableStateOf(true) }
 
     Scaffold(
         topBar = {
@@ -61,12 +65,30 @@ fun SettingsScreen(onBack: () -> Unit) {
                         Switch(checked = autoDiscover, onCheckedChange = { autoDiscover = it })
                     }
                     HorizontalDivider()
-                    SettingRow("Wi-Fi") {
-                        Switch(checked = true, onCheckedChange = {})
+                    SettingRow("إعادة الاتصال التلقائي", sub = "إعادة المحاولة عند الانقطاع") {
+                        Switch(checked = autoReconnect, onCheckedChange = { autoReconnect = it })
+                    }
+                    HorizontalDivider()
+                    SettingRow("الاتصال عبر البلوتوث", sub = "كورة عند عدم توفر Wi-Fi") {
+                        Switch(checked = bluetoothFallback, onCheckedChange = { bluetoothFallback = it })
                     }
                     HorizontalDivider()
                     SettingRow("النقل عبر الإنترنت", sub = "قريباً") {
                         Switch(checked = false, onCheckedChange = {}, enabled = false)
+                    }
+                }
+            }
+
+            /* Clipboard */
+            item { SectionHeader("مزامنة الحافظة", Icons.Default.ContentPaste) }
+            item {
+                SettingsCard {
+                    SettingRow("تفعيل المزامنة", sub = "مزامنة النصوص بين الأجهزة") {
+                        Switch(checked = clipboardSync, onCheckedChange = { clipboardSync = it })
+                    }
+                    HorizontalDivider()
+                    SettingRow("مزامنة تلقائية", sub = "مزامنة فورية عند نسخ النص") {
+                        Switch(checked = clipboardAuto, onCheckedChange = { clipboardAuto = it })
                     }
                 }
             }
@@ -118,7 +140,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             item { SectionHeader("حول التطبيق", Icons.Default.Info) }
             item {
                 SettingsCard {
-                    SettingRow("الإصدار") { Text("1.0.0", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    SettingRow("الإصدار") { Text("0.1.0", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     HorizontalDivider()
                     SettingRow("الخصوصية") { IconButton(onClick = {}) { Icon(Icons.Default.ChevronRight, null) } }
                     HorizontalDivider()
