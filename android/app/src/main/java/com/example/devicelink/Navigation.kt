@@ -2,6 +2,7 @@ package com.example.devicelink
 
 import android.app.Application
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.entryProvider
@@ -16,12 +17,13 @@ import com.example.devicelink.ui.pairing.QRPairingScreen
 import com.example.devicelink.ui.pairing.QRScannerScreen
 import com.example.devicelink.ui.settings.SettingsScreen
 import com.example.devicelink.ui.splash.SplashScreen
+import com.example.devicelink.ui.transfer.IncomingTransferDialog
 import com.example.devicelink.ui.transfer.TransferScreen
-import kotlinx.serialization.json.jsonObject
 
 @Composable
 fun MainNavigation() {
     val backStack = rememberNavBackStack(SplashDest)
+    val context = LocalContext.current
 
     val vm: MainScreenViewModel = viewModel {
         val app = this[androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as Application
@@ -32,6 +34,15 @@ fun MainNavigation() {
     val devices         by vm.discoveredDevices.collectAsStateWithLifecycle()
     val currentTransfer by vm.currentTransfer.collectAsStateWithLifecycle()
     val history         by vm.history.collectAsStateWithLifecycle()
+    val incomingRequest by vm.pendingIncomingRequest.collectAsStateWithLifecycle()
+
+    // Consent gate: shown over any screen, because a file can arrive at any time.
+    incomingRequest?.let { request ->
+        IncomingTransferDialog(
+            request = request,
+            onRespond = { id, accept -> vm.respondToIncomingRequest(id, accept) }
+        )
+    }
 
     NavDisplay(
         backStack = backStack,
@@ -94,17 +105,14 @@ fun MainNavigation() {
                 QRScannerScreen(
                     onScanned = { qrContent ->
                         backStack.removeLastOrNull() // close scanner
-                        // QR payload JSON: {"id":"...","ip":"...","port":50321}
-                        runCatching {
-                            val json = kotlinx.serialization.json.Json.parseToJsonElement(qrContent)
-                            val obj  = json.jsonObject
-                            val id   = obj["id"]?.toString()?.trim('"') ?: "unknown"
-                            val ip   = obj["ip"]?.toString()?.trim('"') ?: return@runCatching
-                            val port = obj["port"]?.toString()?.toIntOrNull() ?: 50321
-                            val device = com.example.devicelink.network.DiscoveredDevice(
-                                id = id, name = "WindowsPC", ipAddress = ip, port = port
-                            )
-                            vm.connectToDevice(device)
+                        // The QR carries the desktop's TLS fingerprint; pairing
+                        // fails closed if the payload is malformed or legacy.
+                        if (!vm.pairFromQr(qrContent)) {
+                            android.widget.Toast.makeText(
+                                context,
+                                "رمز اقتران غير صالح — استخدم الرمز المعروض في تطبيق الكمبيوتر",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
                         }
                     },
                     onBack = { backStack.removeLastOrNull() },

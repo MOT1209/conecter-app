@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.example.devicelink.data.db.DatabaseHelper
 import io.ktor.client.*
+import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.websocket.*
 import io.ktor.serialization.kotlinx.*
 import io.ktor.websocket.*
@@ -15,16 +16,25 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.net.Socket
 import java.security.MessageDigest
+import javax.net.ssl.SSLSocket
 import java.util.UUID
 import kotlinx.coroutines.Job
+
+/** A file the desktop is offering to send us. */
+data class IncomingRequest(
+    val transferId: String,
+    val fileName: String,
+    val fileSize: Long,
+    val deviceName: String
+)
 
 @Serializable
 data class TransferState(
@@ -39,15 +49,57 @@ data class TransferState(
 
 internal val pendingTransferNames = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+/** Data-channel port on the desktop. */
+private const val TCP_PORT = 50322
+
+/**
+ * Progress is persisted at most this often. Writing SQLite once per 1 MB chunk
+ * capped throughput at roughly 5 MB/s and wore down flash storage for no gain —
+ * the UI reads from the in-memory StateFlow, which still updates every chunk.
+ */
+private const val DB_FLUSH_INTERVAL_MS = 500L
+
+/** Progress jump that forces a persist even inside the interval. */
+private const val DB_FLUSH_DELTA = 0.10
+
 class DeviceLinkClient(
     private val context: Context,
     private val dbHelper: DatabaseHelper
 ) {
     private val tag = "DeviceLinkClient"
-    private val client = HttpClient {
+
+    /**
+     * SHA-256 of the desktop's TLS certificate, taken from the pairing QR code.
+     * Without it we refuse to connect at all — an unpinned TLS session against a
+     * self-signed certificate would accept any impostor on the network.
+     */
+    @Volatile private var pinnedFingerprint: String? = null
+
+    /** Session token issued by the desktop at AUTH_OK; every command carries it. */
+    @Volatile private var sessionToken: String? = null
+
+    private var client: HttpClient? = null
+
+    private fun buildClient(fingerprint: String): HttpClient = HttpClient(OkHttp) {
         install(WebSockets) {
             contentConverter = KotlinxWebsocketSerializationConverter(Json)
         }
+        engine {
+            config {
+                sslSocketFactory(
+                    SecureChannel.pinnedSocketFactory(fingerprint),
+                    SecureChannel.pinnedTrustManager(fingerprint)
+                )
+                // The certificate is pinned by fingerprint, not by hostname, and
+                // it is issued for an IP that changes with the network.
+                hostnameVerifier { _, _ -> true }
+            }
+        }
+    }
+
+    /** Store the fingerprint scanned from the desktop's QR code. */
+    fun setPinnedFingerprint(fingerprint: String) {
+        pinnedFingerprint = fingerprint.lowercase()
     }
 
     private var wsSession: DefaultClientWebSocketSession? = null
@@ -69,6 +121,13 @@ class DeviceLinkClient(
     private val _lastReceivedLink = MutableStateFlow("")
     val lastReceivedLink: StateFlow<String> = _lastReceivedLink
 
+    private val _authError = MutableStateFlow<String?>(null)
+    val authError: StateFlow<String?> = _authError
+
+    /** An inbound file offer waiting for the user to accept or reject it. */
+    private val _pendingIncomingRequest = MutableStateFlow<IncomingRequest?>(null)
+    val pendingIncomingRequest: StateFlow<IncomingRequest?> = _pendingIncomingRequest
+
     private fun getDeviceId(): String {
         val androidId = android.provider.Settings.Secure.getString(
             context.contentResolver,
@@ -77,53 +136,127 @@ class DeviceLinkClient(
         return "android_${androidId.take(8)}"
     }
 
-    fun connectToPC(ip: String, port: Int, deviceId: String, deviceName: String) {
+    /**
+     * Connect to the desktop over TLS and authenticate with Ed25519 before
+     * sending anything else. [fingerprint] comes from the pairing QR code.
+     */
+    fun connectToPC(
+        ip: String,
+        port: Int,
+        deviceId: String,
+        deviceName: String,
+        fingerprint: String? = null
+    ) {
+        fingerprint?.let { setPinnedFingerprint(it) }
+        val pin = pinnedFingerprint
+        if (pin.isNullOrBlank()) {
+            Log.e(tag, "لا يمكن الاتصال بدون بصمة شهادة — أعد المسح الضوئي للرمز")
+            _authError.value = "أعد إقران الجهاز عبر رمز QR"
+            _isConnected.value = false
+            return
+        }
+
         coroutineScope.launch {
+            val httpClient = buildClient(pin).also {
+                client?.let { old -> runCatching { old.close() } }
+                client = it
+            }
+
             try {
-                Log.d(tag, "Connecting to WebSocket at ws://$ip:$port")
-                client.webSocket(host = ip, port = port, path = "/control") {
+                Log.d(tag, "Connecting to wss://$ip:$port")
+                httpClient.wss(host = ip, port = port, path = "/control") {
                     wsSession = this
-                    _isConnected.value = true
-                    dbHelper.insertDevice(deviceId, deviceName, "WINDOWS", "")
-                    
-                    Log.d(tag, "WebSocket connection established")
 
-                    // Announce ourselves — use ANDROID_ID (no hardware serial)
-                    val androidId = android.provider.Settings.Secure.getString(
-                        context.contentResolver,
-                        android.provider.Settings.Secure.ANDROID_ID
-                    ) ?: java.util.UUID.randomUUID().toString()
-                    val deviceName = android.os.Build.MODEL
-                        .replace("\\", "").replace("\"", "").replace("\n", "")
-                    val hello = buildJsonObject {
-                        put("type", "HELLO")
-                        put("device_id", "android_${androidId.take(8)}")
-                        put("device_name", deviceName)
-                        put("tcp_port", 50322)
+                    // ── Authenticate before the connection counts as usable ──
+                    if (!performHandshake(this, ip)) {
+                        Log.e(tag, "فشلت المصادقة مع الكمبيوتر")
+                        _isConnected.value = false
+                        return@wss
                     }
-                    send(Frame.Text(hello.toString()))
 
-                    // Start heartbeat
+                    _isConnected.value = true
+                    _authError.value = null
+                    dbHelper.insertDevice(deviceId, deviceName, "WINDOWS", "")
+                    Log.d(tag, "Authenticated WebSocket connection established")
+
                     startHeartbeat()
 
-                    // Keep listening for incoming control messages
                     for (frame in incoming) {
                         if (frame is Frame.Text) {
-                            val text = frame.readText()
-                            handleIncomingControlMessage(text, ip)
+                            handleIncomingControlMessage(frame.readText(), ip)
                         }
                     }
                 }
             } catch (e: Exception) {
                 Log.e(tag, "WebSocket connection failed", e)
+                _authError.value = e.message
                 _isConnected.value = false
             } finally {
                 _isConnected.value = false
                 wsSession = null
+                sessionToken = null
                 stopHeartbeat()
             }
         }
     }
+
+    /**
+     * Answer the desktop's AUTH_CHALLENGE by signing "<challenge>:<device_id>"
+     * with our Ed25519 key. Binding the device id into the signed payload stops
+     * a captured signature being replayed under a different identity.
+     */
+    private suspend fun performHandshake(
+        session: DefaultClientWebSocketSession,
+        ip: String
+    ): Boolean {
+        val challengeFrame = withTimeoutOrNull(10_000) {
+            session.incoming.receive()
+        } as? Frame.Text ?: return false
+
+        val challengeJson = runCatching {
+            Json.parseToJsonElement(challengeFrame.readText()).jsonObject
+        }.getOrNull() ?: return false
+
+        if (challengeJson["type"]?.jsonPrimitive?.content != "AUTH_CHALLENGE") return false
+        val challenge = challengeJson["challenge"]?.jsonPrimitive?.content ?: return false
+
+        val deviceId = getDeviceId()
+        val signature = SecureChannel.sign(context, "$challenge:$deviceId".toByteArray())
+
+        val response = buildJsonObject {
+            put("type", "AUTH_RESPONSE")
+            put("device_id", deviceId)
+            put("device_name", sanitizedDeviceName())
+            put("platform", "Android")
+            put("public_key", SecureChannel.publicKeyHex(context))
+            put("signature", signature)
+            put("tcp_port", TCP_PORT)
+            // Lets the desktop pin our inbound data channel in the other direction.
+            put("data_fingerprint", LocalTlsServer.fingerprint(context))
+        }
+        session.send(Frame.Text(response.toString()))
+
+        val replyFrame = withTimeoutOrNull(10_000) {
+            session.incoming.receive()
+        } as? Frame.Text ?: return false
+
+        val reply = runCatching {
+            Json.parseToJsonElement(replyFrame.readText()).jsonObject
+        }.getOrNull() ?: return false
+
+        if (reply["type"]?.jsonPrimitive?.content != "AUTH_OK") {
+            _authError.value = "رفض الكمبيوتر هوية هذا الجهاز"
+            return false
+        }
+
+        sessionToken = reply["session_token"]?.jsonPrimitive?.content
+        Log.d(tag, "Authenticated with $ip")
+        return sessionToken != null
+    }
+
+    /** Model name with the characters that would break the JSON frame removed. */
+    private fun sanitizedDeviceName(): String =
+        android.os.Build.MODEL.filterNot { it == '\\' || it == '"' || it == '\n' || it == '\r' }
 
     private fun handleIncomingControlMessage(messageText: String, serverIp: String) {
         Log.d(tag, "Received control message: $messageText")
@@ -132,7 +265,23 @@ class DeviceLinkClient(
             val type = json.jsonObject["type"]?.toString()?.replace("\"", "")
             val payload = json.jsonObject["payload"]?.jsonObject
 
-            if (type == "TRANSFER_RESPONSE" && payload != null) {
+            if (type == "TRANSFER_REQUEST" && payload != null) {
+                // The desktop wants to send us a file. Nothing is accepted until
+                // the user says so in the UI; a request that is never answered
+                // simply expires with the file never touching storage.
+                val transferId = payload["transfer_id"]?.jsonPrimitive?.content ?: return
+                val file = payload["files"]?.jsonArray?.firstOrNull()?.jsonObject
+                val fileName = file?.get("file_name")?.jsonPrimitive?.content ?: "ملف"
+                val fileSize = file?.get("file_size")?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+                val senderName = payload["sender_device_name"]?.jsonPrimitive?.content ?: "الكمبيوتر"
+
+                _pendingIncomingRequest.value = IncomingRequest(
+                    transferId = transferId,
+                    fileName = fileName,
+                    fileSize = fileSize,
+                    deviceName = senderName
+                )
+            } else if (type == "TRANSFER_RESPONSE" && payload != null) {
                 val accepted = payload["accepted"]?.toString()?.toBoolean() ?: false
                 val transferId = payload["transfer_id"]?.toString()?.replace("\"", "") ?: ""
                 if (accepted) {
@@ -140,7 +289,7 @@ class DeviceLinkClient(
                     val transferDetails = dbHelper.getTransferHistory().find { it["id"] == transferId }
                     if (transferDetails != null) {
                         val filePath = transferDetails["file_path"] as String
-                        startTcpSendStream(serverIp, 50322, transferId, File(filePath))
+                        startTcpSendStream(serverIp, TCP_PORT, transferId, File(filePath))
                     }
                 } else {
                     _currentTransfer.value = _currentTransfer.value?.copy(status = "REJECTED")
@@ -159,6 +308,17 @@ class DeviceLinkClient(
                 }
             } else if (type == "HEARTBEAT_ACK") {
                 Log.d(tag, "Heartbeat acknowledged")
+            } else if (type == "SESSION_INVALID") {
+                // The desktop dropped our session (expired, or the device was
+                // untrusted while connected). Reconnecting re-runs the handshake.
+                Log.w(tag, "الجلسة لم تعد صالحة — يلزم إعادة الاتصال")
+                sessionToken = null
+                _authError.value = "انتهت صلاحية الجلسة — أعد الاتصال بالكمبيوتر"
+                _isConnected.value = false
+            } else if (type == "AUTH_FAILED") {
+                Log.e(tag, "رفض الكمبيوتر هوية هذا الجهاز")
+                _authError.value = "رفض الكمبيوتر هذا الجهاز — تحقق من الإقران"
+                _isConnected.value = false
             } else if (type == "CLIPBOARD_SYNC") {
                 val content = payload?.get("content")?.toString()?.replace("\"", "") ?: ""
                 Log.d(tag, "Clipboard received: ${content.take(50)}...")
@@ -181,6 +341,7 @@ class DeviceLinkClient(
                 try {
                     val heartbeat = buildJsonObject {
                         put("type", "HEARTBEAT")
+                        put("session_token", sessionToken ?: "")
                         put("device_id", getDeviceId())
                     }
                     wsSession?.send(Frame.Text(heartbeat.toString()))
@@ -200,6 +361,7 @@ class DeviceLinkClient(
         if (content.isBlank() || content.length > 1_000_000) return
         val message = buildJsonObject {
             put("type", "CLIPBOARD_SYNC")
+            put("session_token", sessionToken ?: "")
             put("device_id", getDeviceId())
             put("timestamp", System.currentTimeMillis())
             putJsonObject("payload") {
@@ -221,6 +383,7 @@ class DeviceLinkClient(
         if (url.isBlank()) return
         val message = buildJsonObject {
             put("type", "LINK_SHARE")
+            put("session_token", sessionToken ?: "")
             put("device_id", getDeviceId())
             put("timestamp", System.currentTimeMillis())
             putJsonObject("payload") {
@@ -259,6 +422,7 @@ class DeviceLinkClient(
 
         val requestJson = buildJsonObject {
             put("type", "TRANSFER_REQUEST")
+            put("session_token", sessionToken ?: "")
             put("timestamp", System.currentTimeMillis())
             putJsonObject("payload") {
                 put("transfer_id", transferId)
@@ -298,22 +462,35 @@ class DeviceLinkClient(
     fun close() {
         activeJob?.cancel()
         stopHeartbeat()
-        runCatching { client.close() }
+        runCatching { client?.close() }
+        client = null
+        sessionToken = null
         coroutineScope.cancel()
     }
 
     private fun startTcpSendStream(ip: String, port: Int, transferId: String, file: File) {
+        val pin = pinnedFingerprint
+        val token = sessionToken
+        if (pin.isNullOrBlank() || token.isNullOrBlank()) {
+            Log.e(tag, "لا يمكن فتح قناة البيانات بدون جلسة موثوقة")
+            _currentTransfer.value = _currentTransfer.value?.copy(status = "FAILED")
+            return
+        }
+
         activeJob = coroutineScope.launch(Dispatchers.IO) {
-            var socket: Socket? = null
+            var socket: SSLSocket? = null
             var fis: FileInputStream? = null
             try {
                 _currentTransfer.value = _currentTransfer.value?.copy(status = "TRANSFERRING")
-                Log.d(tag, "Opening raw TCP socket connection to $ip:$port")
-                socket = Socket(ip, port)
-                val outputStream = socket.getOutputStream()
+                Log.d(tag, "Opening pinned TLS data channel to $ip:$port")
+                socket = SecureChannel.connectPinned(ip, port, pin)
+                val outputStream = socket.outputStream
 
-                // Send transfer_id as first 36 ASCII bytes so Desktop can look up filename metadata
+                // Preamble: transfer_id (36 bytes) + session token (36 bytes).
+                // The desktop refuses the stream unless both match a transfer the
+                // user approved on this same session.
                 outputStream.write(transferId.toByteArray(Charsets.US_ASCII))
+                outputStream.write(token.toByteArray(Charsets.US_ASCII))
                 outputStream.flush()
 
                 fis = FileInputStream(file)
@@ -324,6 +501,10 @@ class DeviceLinkClient(
                 var totalBytesSent = 0L
                 val fileSize = file.length()
                 val startTime = System.currentTimeMillis()
+
+                // Throttle DB writes; the UI still updates from the StateFlow.
+                var lastFlushAt = 0L
+                var lastFlushProgress = 0.0
 
                 while (fis.read(buffer).also { bytesRead = it } != -1) {
                     // Check for cancel
@@ -353,7 +534,8 @@ class DeviceLinkClient(
                     totalBytesSent += bytesRead
                     chunkIndex++
 
-                    val elapsedSec = (System.currentTimeMillis() - startTime) / 1000.0
+                    val now = System.currentTimeMillis()
+                    val elapsedSec = (now - startTime) / 1000.0
                     val speedMbps = if (elapsedSec > 0) (totalBytesSent * 8.0) / (elapsedSec * 1024 * 1024) else 0.0
                     val progress = totalBytesSent.toDouble() / fileSize
 
@@ -363,10 +545,16 @@ class DeviceLinkClient(
                         speedMbps = speedMbps
                     )
 
-                    dbHelper.insertOrUpdateTransfer(
-                        transferId, null, "OUTGOING", file.name,
-                        file.absolutePath, fileSize, null, "TRANSFERRING", progress, totalBytesSent
-                    )
+                    val due = now - lastFlushAt >= DB_FLUSH_INTERVAL_MS
+                    val jumped = progress - lastFlushProgress >= DB_FLUSH_DELTA
+                    if (due || jumped) {
+                        lastFlushAt = now
+                        lastFlushProgress = progress
+                        dbHelper.insertOrUpdateTransfer(
+                            transferId, null, "OUTGOING", file.name,
+                            file.absolutePath, fileSize, null, "TRANSFERRING", progress, totalBytesSent
+                        )
+                    }
                 }
 
                 if (isActive) {
@@ -375,19 +563,47 @@ class DeviceLinkClient(
                         transferId, null, "OUTGOING", file.name,
                         file.absolutePath, fileSize, null, "COMPLETED", 1.0, fileSize
                     )
-                    Log.d(tag, "TCP File Stream successfully finished")
+                    Log.d(tag, "TLS file stream successfully finished")
                 }
             } catch (e: Exception) {
-                Log.e(tag, "Error during TCP transfer", e)
+                Log.e(tag, "Error during TLS transfer", e)
                 _currentTransfer.value = _currentTransfer.value?.copy(status = "FAILED")
                 dbHelper.insertOrUpdateTransfer(
                     transferId, null, "OUTGOING", file.name,
                     file.absolutePath, file.length(), null, "FAILED", 0.0, 0
                 )
             } finally {
-                fis?.close()
-                socket?.close()
+                runCatching { fis?.close() }
+                runCatching { socket?.close() }
             }
+        }
+    }
+
+    /**
+     * Answer an inbound file offer. Only an accepted transfer id is registered
+     * with the receiver, so a rejected (or ignored) offer can never write a file.
+     */
+    fun respondToIncomingRequest(transferId: String, accept: Boolean) {
+        val request = _pendingIncomingRequest.value
+        if (request?.transferId != transferId) return
+        _pendingIncomingRequest.value = null
+
+        if (accept) {
+            approvedIncomingTransfers[transferId] = request.fileName
+        }
+
+        val response = buildJsonObject {
+            put("type", "TRANSFER_RESPONSE")
+            put("session_token", sessionToken ?: "")
+            put("timestamp", System.currentTimeMillis())
+            putJsonObject("payload") {
+                put("transfer_id", transferId)
+                put("accepted", accept)
+                put("bytes_received", 0)
+            }
+        }
+        coroutineScope.launch {
+            runCatching { wsSession?.send(Frame.Text(response.toString())) }
         }
     }
 
@@ -413,6 +629,7 @@ class DeviceLinkClient(
         val transferId = _currentTransfer.value?.id ?: return
         val controlJson = buildJsonObject {
             put("type", "TRANSFER_CONTROL")
+            put("session_token", sessionToken ?: "")
             put("timestamp", System.currentTimeMillis())
             putJsonObject("payload") {
                 put("transfer_id", transferId)

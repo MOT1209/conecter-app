@@ -2,6 +2,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
+use crate::error::lock;
 
 // ─── Transfer Priority ───────────────────────────────────────────────────────
 
@@ -123,7 +124,7 @@ impl TransferOptimizer {
     }
 
     pub fn enqueue(&self, item: QueueItem) -> bool {
-        let mut queue = self.queue.lock().unwrap();
+        let mut queue = lock(&self.queue);
         let pos = queue.iter().position(|i| item.priority > i.priority);
         match pos {
             Some(p) => queue.insert(p, item),
@@ -133,17 +134,17 @@ impl TransferOptimizer {
     }
 
     pub fn dequeue(&self) -> Option<QueueItem> {
-        self.queue.lock().unwrap().pop_front()
+        lock(&self.queue).pop_front()
     }
 
     pub fn start_transfer(&self, item: QueueItem) {
-        let mut active = self.active.lock().unwrap();
+        let mut active = lock(&self.active);
         active.insert(item.transfer_id.clone(), item);
     }
 
     pub fn complete_transfer(&self, transfer_id: &str) {
-        let mut active = self.active.lock().unwrap();
-        let mut completed = self.completed.lock().unwrap();
+        let mut active = lock(&self.active);
+        let mut completed = lock(&self.completed);
         if let Some(mut item) = active.remove(transfer_id) {
             item.status = QueueStatus::Completed;
             item.completed_at = Some(chrono::Utc::now().timestamp());
@@ -155,27 +156,27 @@ impl TransferOptimizer {
     }
 
     pub fn cancel_transfer(&self, transfer_id: &str) {
-        self.active.lock().unwrap().remove(transfer_id);
-        let mut queue = self.queue.lock().unwrap();
+        lock(&self.active).remove(transfer_id);
+        let mut queue = lock(&self.queue);
         queue.retain(|i| i.transfer_id != transfer_id);
     }
 
     pub fn get_or_create_chunker(&self, transfer_id: &str) -> AdaptiveChunker {
-        let mut chunkers = self.chunkers.lock().unwrap();
+        let mut chunkers = lock(&self.chunkers);
         chunkers.entry(transfer_id.to_string())
             .or_insert_with(AdaptiveChunker::new)
             .clone()
     }
 
     pub fn update_chunker_speed(&self, transfer_id: &str, bytes_per_sec: f64) {
-        let mut chunkers = self.chunkers.lock().unwrap();
+        let mut chunkers = lock(&self.chunkers);
         if let Some(chunker) = chunkers.get_mut(transfer_id) {
             chunker.record_speed(bytes_per_sec);
         }
     }
 
     pub fn is_duplicate_file(&self, file_path: &str, file_hash: &str) -> bool {
-        let hashes = self.file_hashes.lock().unwrap();
+        let hashes = lock(&self.file_hashes);
         if let Some(existing) = hashes.get(file_path) {
             return existing == file_hash;
         }
@@ -183,36 +184,36 @@ impl TransferOptimizer {
     }
 
     pub fn register_file_hash(&self, file_path: &str, hash: &str) {
-        self.file_hashes.lock().unwrap()
+        lock(&self.file_hashes)
             .insert(file_path.to_string(), hash.to_string());
     }
 
     pub fn set_max_concurrent(&self, max: u32) {
-        *self.max_concurrent.lock().unwrap() = max.clamp(1, 10);
+        *lock(&self.max_concurrent) = max.clamp(1, 10);
     }
 
     pub fn can_start_new_transfer(&self) -> bool {
-        self.active.lock().unwrap().len() < *self.max_concurrent.lock().unwrap() as usize
+        lock(&self.active).len() < *lock(&self.max_concurrent) as usize
     }
 
     pub fn queue_length(&self) -> usize {
-        self.queue.lock().unwrap().len()
+        lock(&self.queue).len()
     }
 
     pub fn active_count(&self) -> usize {
-        self.active.lock().unwrap().len()
+        lock(&self.active).len()
     }
 
     pub fn get_queue(&self) -> Vec<QueueItem> {
-        self.queue.lock().unwrap().iter().cloned().collect()
+        lock(&self.queue).iter().cloned().collect()
     }
 
     pub fn get_active(&self) -> Vec<QueueItem> {
-        self.active.lock().unwrap().values().cloned().collect()
+        lock(&self.active).values().cloned().collect()
     }
 
     pub fn get_completed(&self) -> Vec<QueueItem> {
-        self.completed.lock().unwrap().clone()
+        lock(&self.completed).clone()
     }
 }
 

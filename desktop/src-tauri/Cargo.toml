@@ -36,4 +36,11 @@ lazy_static = "1.4"
 dirs = "5.0"
 chrono = { version = "0.4", features = ["serde"] }
 futures-util = "0.3"
+anyhow = "1"
+thiserror = "1"
+rustls = "0.22"
+rustls-pemfile = "2"
+tokio-rustls = "0.25"
+rustls-pki-types = "1"
+hex = "0.4"
 

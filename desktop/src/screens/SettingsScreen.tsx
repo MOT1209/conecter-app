@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Monitor, Shield, FolderOpen, Globe, Moon, Sun, Info, Bluetooth, Clipboard, RefreshCw, Zap } from 'lucide-react';
+import { Monitor, Shield, FolderOpen, Globe, Moon, Sun, Info, Clipboard, Zap } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 
 interface Props { theme: 'light' | 'dark'; onThemeChange: (t: 'light' | 'dark') => void; }
@@ -113,7 +113,7 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
           <Toggle checked={false} onChange={() => {}} />
         </SettingRow>
         <div className="divider" style={{ margin: 0 }} />
-        <SettingRow label="الاتصال عبر البلوتوث" sub="كم קורה عندما لا يتوفر Wi-Fi">
+        <SettingRow label="الاتصال عبر البلوتوث" sub="عندما لا يتوفر Wi-Fi">
           <Toggle checked={bluetoothFallback} onChange={setBluetoothFallback} />
         </SettingRow>
       </Section>

@@ -1,15 +1,25 @@
-mod network;
-mod connection_manager;
 mod clipboard_sync;
+mod connection_manager;
+mod error;
+mod network;
+mod security;
 mod transfer_optimizer;
 
-use network::{SystemInfo, TransferHistoryItem};
-use connection_manager::{CONNECTION_MANAGER, DeviceIdentity};
-use clipboard_sync::CLIPBOARD_MANAGER;
-use transfer_optimizer::TRANSFER_OPTIMIZER;
 use std::sync::{Arc, Mutex};
 use std::thread;
+
 use serde::{Deserialize, Serialize};
+use tauri::Manager;
+use tokio_rustls::TlsAcceptor;
+
+use clipboard_sync::CLIPBOARD_MANAGER;
+use connection_manager::{DeviceIdentity, CONNECTION_MANAGER};
+use error::{lock, AppError, AppResult};
+use network::{SystemInfo, TransferHistoryItem};
+use transfer_optimizer::TRANSFER_OPTIMIZER;
+
+const CONTROL_PORT: u16 = 50321;
+const DATA_PORT: u16 = 50322;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ConnectedDevice {
@@ -20,45 +30,153 @@ pub struct ConnectedDevice {
     pub platform: String,
 }
 
-// Keep mDNS daemon alive for the entire process lifetime
+/// Everything Android needs to pair securely, encoded into the QR code.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct PairingPayload {
+    pub version: u8,
+    pub ip: String,
+    pub control_port: u16,
+    pub data_port: u16,
+    pub device_id: String,
+    pub device_name: String,
+    /// Certificate fingerprint Android must pin — this is what makes a
+    /// self-signed certificate safe here.
+    pub tls_fingerprint: String,
+    pub public_key: String,
+}
+
 lazy_static::lazy_static! {
+    // Keep the mDNS daemon alive for the entire process lifetime.
     static ref MDNS_DAEMON: Arc<Mutex<Option<mdns_sd::ServiceDaemon>>> =
         Arc::new(Mutex::new(None));
+
+    static ref DEVICE_ID: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
+
+    static ref SERVERS_STARTED: Arc<Mutex<bool>> = Arc::new(Mutex::new(false));
+}
+
+fn device_name() -> String {
+    hostname().unwrap_or_else(|| "WindowsPC".to_string())
+}
+
+fn hostname() -> Option<String> {
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .or_else(|| std::env::var("HOSTNAME").ok())
+        .filter(|s| !s.is_empty())
+}
+
+/// Stable per-install device id, persisted next to the security material.
+fn load_or_create_device_id() -> AppResult<String> {
+    let mut path = dirs::data_local_dir()
+        .ok_or_else(|| AppError::Other("no local data directory".into()))?;
+    path.push("DeviceLink");
+    std::fs::create_dir_all(&path)?;
+    path.push("device_id");
+
+    if let Ok(existing) = std::fs::read_to_string(&path) {
+        let trimmed = existing.trim().to_string();
+        if !trimmed.is_empty() {
+            return Ok(trimmed);
+        }
+    }
+
+    let id = format!(
+        "win_pc_{}",
+        uuid::Uuid::new_v4().to_string().replace('-', "")[..12].to_string()
+    );
+    std::fs::write(&path, &id)?;
+    Ok(id)
+}
+
+// ─── Lifecycle ────────────────────────────────────────────────────────────────
+
+#[tauri::command]
+fn start_link_server() -> Result<SystemInfo, AppError> {
+    network::init_db()?;
+
+    let device_id = load_or_create_device_id()?;
+    *lock(&DEVICE_ID) = device_id.clone();
+
+    // TLS identity is created on first run and reused afterwards, so the
+    // fingerprint a paired phone pinned stays valid across restarts.
+    let identity = security::load_or_create_tls_identity()?;
+    network::set_tls_fingerprint(&identity.fingerprint);
+    let server_config = security::build_server_config(&identity)?;
+    let acceptor = TlsAcceptor::from(server_config);
+
+    let info = SystemInfo {
+        ip: network::get_local_ip(),
+        port: CONTROL_PORT,
+        device_name: device_name(),
+        device_id: device_id.clone(),
+        tls_fingerprint: identity.fingerprint.clone(),
+        public_key: security::public_key_hex()?,
+    };
+
+    // Starting twice would fail to bind and kill the listener thread.
+    let mut started = lock(&SERVERS_STARTED);
+    if *started {
+        return Ok(info);
+    }
+
+    let daemon = network::start_mdns_broadcaster(&device_id, CONTROL_PORT)?;
+    *lock(&MDNS_DAEMON) = Some(daemon);
+
+    let control_acceptor = acceptor.clone();
+    thread::spawn(move || network::run_control_server(CONTROL_PORT, control_acceptor));
+    thread::spawn(move || network::run_tcp_receiver_server(DATA_PORT, acceptor));
+
+    *started = true;
+    Ok(info)
 }
 
 #[tauri::command]
-fn start_link_server() -> Result<SystemInfo, String> {
-    network::init_db()?;
-
-    let device_id = format!(
-        "win_pc_{}",
-        uuid::Uuid::new_v4().to_string().chars().take(8).collect::<String>()
-    );
-
-    // Store daemon in global so it is never dropped
-    let daemon = network::start_mdns_broadcaster(&device_id, "WindowsPC", 50321)?;
-    *MDNS_DAEMON.lock().unwrap() = Some(daemon);
-
-    thread::spawn(|| { network::run_control_server(50321); });
-    thread::spawn(|| { network::run_tcp_receiver_server(50322); });
-
+fn get_system_info() -> Result<SystemInfo, AppError> {
     Ok(SystemInfo {
         ip: network::get_local_ip(),
-        port: 50321,
-        device_name: "WindowsPC".to_string(),
-        device_id,
+        port: CONTROL_PORT,
+        device_name: device_name(),
+        device_id: lock(&DEVICE_ID).clone(),
+        tls_fingerprint: network::tls_fingerprint(),
+        public_key: security::public_key_hex().unwrap_or_default(),
     })
 }
 
+/// Payload for the pairing QR code — includes the fingerprint Android pins.
 #[tauri::command]
-fn get_system_info() -> SystemInfo {
-    SystemInfo {
+fn get_pairing_payload() -> Result<PairingPayload, AppError> {
+    Ok(PairingPayload {
+        version: 2,
         ip: network::get_local_ip(),
-        port: 50321,
-        device_name: "WindowsPC".to_string(),
-        device_id: "windows_desktop_device".to_string(),
-    }
+        control_port: CONTROL_PORT,
+        data_port: DATA_PORT,
+        device_id: lock(&DEVICE_ID).clone(),
+        device_name: device_name(),
+        tls_fingerprint: network::tls_fingerprint(),
+        public_key: security::public_key_hex()?,
+    })
 }
+
+// ─── Transfer approval ────────────────────────────────────────────────────────
+
+/// Accept an incoming file. Until this is called nothing is written to disk.
+#[tauri::command]
+fn approve_transfer(transfer_id: String) -> bool {
+    network::resolve_approval(&transfer_id, true)
+}
+
+#[tauri::command]
+fn deny_transfer(transfer_id: String) -> bool {
+    network::resolve_approval(&transfer_id, false)
+}
+
+#[tauri::command]
+fn get_pending_approvals() -> Vec<String> {
+    network::pending_approval_ids()
+}
+
+// ─── History & devices ────────────────────────────────────────────────────────
 
 #[tauri::command]
 fn get_transfer_history() -> Vec<TransferHistoryItem> {
@@ -66,7 +184,7 @@ fn get_transfer_history() -> Vec<TransferHistoryItem> {
 }
 
 #[tauri::command]
-fn clear_transfer_history() -> Result<(), String> {
+fn clear_transfer_history() -> Result<(), AppError> {
     network::clear_transfer_history()
 }
 
@@ -85,19 +203,14 @@ fn get_connected_devices() -> Vec<ConnectedDevice> {
 }
 
 #[tauri::command]
-async fn send_file(
-    file_path: String,
-    device_ip: String,
-    device_tcp_port: Option<u16>,
-) -> Result<String, String> {
-    let port = device_tcp_port.unwrap_or(50322);
+async fn send_file(file_path: String, device_id: String) -> Result<String, String> {
     let path = std::path::PathBuf::from(&file_path);
 
     if !path.exists() {
-        return Err(format!("الملف غير موجود: {}", file_path));
+        return Err(format!("الملف غير موجود: {file_path}"));
     }
 
-    let result = network::send_file_to_android(device_ip, port, path).await;
+    let result = network::send_file_to_android(device_id, path).await;
     if result.success {
         Ok(result.transfer_id)
     } else {
@@ -176,16 +289,28 @@ fn set_max_concurrent_transfers(max: u32) {
     TRANSFER_OPTIMIZER.set_max_concurrent(max);
 }
 
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // rustls needs a process-wide crypto provider before any TLS config is built.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .setup(|app| {
+            // Give the network layer a handle so it can push events to the UI
+            // instead of the UI polling every 1.5s.
+            network::set_app_handle(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             start_link_server,
             get_system_info,
+            get_pairing_payload,
+            approve_transfer,
+            deny_transfer,
+            get_pending_approvals,
             get_transfer_history,
             clear_transfer_history,
             get_connected_devices,

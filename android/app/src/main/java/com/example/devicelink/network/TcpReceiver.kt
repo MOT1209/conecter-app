@@ -8,13 +8,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 import java.io.FileOutputStream
-import java.net.ServerSocket
-import java.net.Socket
 import java.security.MessageDigest
+import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.SSLSocket
 
 private const val TAG = "TcpReceiver"
 private const val TCP_PORT = 50322
 private const val CHUNK_SIZE_LIMIT = 4 * 1024 * 1024 // 4 MB guard
+
+/**
+ * Transfers the user approved on the control channel, keyed by transfer id.
+ * The data channel writes nothing to disk for an id that is not in here — the
+ * old code accepted every inbound connection unconditionally.
+ */
+internal val approvedIncomingTransfers =
+    java.util.concurrent.ConcurrentHashMap<String, String>()
 
 class TcpReceiver(
     private val context: Context,
@@ -25,7 +33,7 @@ class TcpReceiver(
     private val _incomingTransfer = MutableStateFlow<TransferState?>(null)
     val incomingTransfer: StateFlow<TransferState?> = _incomingTransfer
 
-    @Volatile private var serverSocket: ServerSocket? = null
+    @Volatile private var serverSocket: SSLServerSocket? = null
     @Volatile private var running = false
 
     fun start() {
@@ -42,20 +50,23 @@ class TcpReceiver(
 
     private suspend fun listenLoop() {
         try {
-            val ss = ServerSocket(TCP_PORT)
+            // TLS in this direction too: the desktop pins the fingerprint it
+            // learned over the authenticated control channel.
+            val factory = LocalTlsServer.serverSocketFactory(context)
+            val ss = factory.createServerSocket(TCP_PORT) as SSLServerSocket
             serverSocket = ss
-            Log.d(TAG, "TCP receiver listening on port $TCP_PORT")
+            Log.d(TAG, "TLS receiver listening on port $TCP_PORT")
 
             while (running) {
-                val client = withContext(Dispatchers.IO) { ss.accept() }
+                val client = withContext(Dispatchers.IO) { ss.accept() as SSLSocket }
                 scope.launch { handleConnection(client) }
             }
         } catch (e: Exception) {
-            if (running) Log.e(TAG, "TCP server error", e)
+            if (running) Log.e(TAG, "TLS server error", e)
         }
     }
 
-    private suspend fun handleConnection(socket: Socket) = withContext(Dispatchers.IO) {
+    private suspend fun handleConnection(socket: SSLSocket) = withContext(Dispatchers.IO) {
         Log.d(TAG, "Incoming TCP connection from ${socket.inetAddress.hostAddress}")
         try {
             val ins = socket.getInputStream()
@@ -69,11 +80,18 @@ class TcpReceiver(
                 read += n
             }
             val transferId = String(idBuf, Charsets.US_ASCII)
-            Log.d(TAG, "Receiving file for transfer_id=$transferId")
+
+            // ── The user must have approved this transfer already ─────────────
+            val approvedName = approvedIncomingTransfers.remove(transferId)
+            if (approvedName == null) {
+                Log.e(TAG, "[SECURITY] رُفض نقل غير موافَق عليه: $transferId")
+                return@withContext
+            }
+            Log.d(TAG, "Receiving approved file for transfer_id=$transferId")
 
             // ── Prepare output file ───────────────────────────────────────────
             val downloadsDir = File(context.getExternalFilesDir(null), "DeviceLink").also { it.mkdirs() }
-            val originalName = pendingTransferNames.remove(transferId)
+            val originalName = pendingTransferNames.remove(transferId) ?: approvedName
             val tempFile = File(downloadsDir, "incoming_$transferId.tmp")
             val fos = FileOutputStream(tempFile)
 
@@ -135,7 +153,7 @@ class TcpReceiver(
             fos.close()
 
             // Rename temp file using original filename (or fallback to transferId)
-            val finalFile = resolveUniquePath(downloadsDir, originalName ?: "received_$transferId")
+            val finalFile = resolveUniquePath(downloadsDir, originalName.ifBlank { "received_$transferId" })
             tempFile.renameTo(finalFile)
 
             dbHelper.insertOrUpdateTransfer(

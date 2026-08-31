@@ -38,6 +38,13 @@ android {
         excludes += "/META-INF/{AL2.0,LGPL2.1}"
       }
     }
+
+    testOptions {
+      unitTests {
+        // Robolectric needs Android resources to provide an Application context
+        isIncludeAndroidResources = true
+      }
+    }
 }
 
 kotlin {
@@ -73,6 +80,8 @@ dependencies {
   // Local tests: jUnit, coroutines, Android runner
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
+  testImplementation(libs.androidx.test.core)
+  testImplementation(libs.robolectric)
 
   // Instrumented tests: jUnit rules and runners
   androidTestImplementation(libs.androidx.test.core)
@@ -101,4 +110,6 @@ dependencies {
   implementation(libs.ktor.client.content.negotiation)
   implementation(libs.ktor.serialization.json)
   implementation(libs.kotlinx.serialization.json)
+  implementation(libs.bouncycastle)
+  implementation(libs.bouncycastle.pkix)
 }
