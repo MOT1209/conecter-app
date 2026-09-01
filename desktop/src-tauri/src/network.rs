@@ -777,7 +777,7 @@ fn handle_clipboard_sync(
             CLIPBOARD_MANAGER.record_sync(device_id, &data.hash);
             log_transfer(
                 &Uuid::new_v4().to_string(),
-                &format!("clipboard:{}", data.content_type),
+                &format!("clipboard:{:?}", data.content_type),
                 content.len() as u64,
                 "INCOMING",
                 "COMPLETED",

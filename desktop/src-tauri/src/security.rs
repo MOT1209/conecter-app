@@ -208,7 +208,7 @@ impl rustls::client::danger::ServerCertVerifier for PinnedVerifier {
         let actual = ring::digest::digest(&ring::digest::SHA256, end_entity.as_ref());
 
         // Constant-time compare so a mismatch leaks nothing about the digest.
-        if ring::constant_time::verify_slices_are_equal(actual.as_ref(), &self.expected).is_err() {
+        if !constant_time_eq(actual.as_ref(), &self.expected) {
             return Err(rustls::Error::General(
                 "بصمة شهادة الجهاز غير مطابقة".into(),
             ));
@@ -249,6 +249,14 @@ impl rustls::client::danger::ServerCertVerifier for PinnedVerifier {
             .signature_verification_algorithms
             .supported_schemes()
     }
+}
+
+/// Compare two digests without an early exit that would reveal where they differ.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 /// TLS connector pinned to `fingerprint` (lowercase hex SHA-256 of the cert).

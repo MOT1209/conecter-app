@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use serde::{Deserialize, Serialize};
-use tauri::Manager;
 use tokio_rustls::TlsAcceptor;
 
 use clipboard_sync::CLIPBOARD_MANAGER;
@@ -291,9 +290,6 @@ fn set_max_concurrent_transfers(max: u32) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // rustls needs a process-wide crypto provider before any TLS config is built.
-    let _ = rustls::crypto::ring::default_provider().install_default();
-
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())

@@ -1,7 +1,6 @@
 ﻿use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
-use uuid::Uuid;
 use crate::error::lock;
 
 // ─── Transfer Priority ───────────────────────────────────────────────────────
