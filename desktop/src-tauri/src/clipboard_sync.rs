@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 use std::collections::HashMap;
+use crate::error::lock;
 
 // ─── Clipboard Data Types ────────────────────────────────────────────────────
 
@@ -56,22 +57,22 @@ impl ClipboardManager {
 
     /// Check if clipboard sync is enabled
     pub fn is_enabled(&self) -> bool {
-        *self.enabled.lock().unwrap()
+        *lock(&self.enabled)
     }
 
     /// Enable/disable clipboard sync
     pub fn set_enabled(&self, enabled: bool) {
-        *self.enabled.lock().unwrap() = enabled;
+        *lock(&self.enabled) = enabled;
     }
 
     /// Check if auto-sync is enabled
     pub fn is_auto_sync(&self) -> bool {
-        *self.auto_sync.lock().unwrap()
+        *lock(&self.auto_sync)
     }
 
     /// Enable/disable auto-sync
     pub fn set_auto_sync(&self, auto: bool) {
-        *self.auto_sync.lock().unwrap() = auto;
+        *lock(&self.auto_sync) = auto;
     }
 
     /// Create clipboard data with dedup hash
@@ -94,7 +95,7 @@ impl ClipboardManager {
 
     /// Check if this clipboard data is a duplicate (prevents loops)
     pub fn is_duplicate(&self, data: &ClipboardData) -> bool {
-        let hashes = self.last_synced_hash.lock().unwrap();
+        let hashes = lock(&self.last_synced_hash);
         if let Some(last_hash) = hashes.get(&data.source_device_id) {
             return last_hash == &data.hash;
         }
@@ -103,7 +104,7 @@ impl ClipboardManager {
 
     /// Record a synced clipboard hash
     pub fn record_sync(&self, device_id: &str, hash: &str) {
-        self.last_synced_hash.lock().unwrap()
+        lock(&self.last_synced_hash)
             .insert(device_id.to_string(), hash.to_string());
     }
 

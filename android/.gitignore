@@ -15,3 +15,8 @@
 local.properties
 
 .kotlin/
+
+# Release signing — private key material, must never be committed
+keystore.properties
+*.jks
+*.keystore

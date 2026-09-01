@@ -1,95 +1,150 @@
-# بروتوكول الاتصال والمراسلة لـ DeviceLink (Communication Protocol Specification)
+# DeviceLink Protocol v2
 
-يصف هذا الملف هيكل وصيغة الرسائل المتبادلة بين تطبيق الهاتف (أندرويد) وتطبيق سطح المكتب (ويندوز) عبر قناتي الاتصال (WebSocket للتحكم و Raw TCP لنقل الملفات).
+Version 2 replaces the plaintext v1 protocol. Both channels are TLS, every
+control message is authenticated, and no file is ever written without the
+receiving user's explicit consent.
 
----
+## Threat model
 
-## 1. قناة التحكم (WebSocket Control Channel)
-تُستخدم لتبادل رسائل الإشارات والتحكم بصيغة JSON. جميع الرسائل يجب أن تتبع الهيكل العام التالي:
+Everything runs on a LAN the user does not control — a café, an office, a
+shared flat. The protocol assumes an attacker who can read and inject traffic
+on that network, and who can answer mDNS queries. It does **not** defend
+against an attacker with code execution on either device.
 
-```json
-{
-  "type": "MESSAGE_TYPE",
-  "timestamp": 1724074800000,
-  "payload": {}
-}
-```
+## 1. Pairing (out of band)
 
-### أ. طلب نقل الملف (TRANSFER_REQUEST)
-يرسلها الطرف المرسل (Sender) لطلب إذن بإرسال ملف أو أكثر.
+mDNS is unauthenticated, so it never carries anything a peer must trust. It
+advertises only:
 
-```json
-{
-  "type": "TRANSFER_REQUEST",
-  "timestamp": 1724074800000,
-  "payload": {
-    "transfer_id": "transfer_uuid_12345",
-    "sender_device_id": "phone_uuid_9981",
-    "total_files": 1,
-    "total_size_bytes": 104857600,
-    "files": [
-      {
-        "file_id": "file_uuid_abcde",
-        "file_name": "vacation_video.mp4",
-        "file_size": 104857600,
-        "checksum_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "is_directory": false
-      }
-    ]
-  }
-}
-```
+| TXT key | Value                                       |
+|---------|---------------------------------------------|
+| `v`     | `2`                                         |
+| `fp`    | first 16 hex chars of the TLS fingerprint   |
+| `tls`   | `1`                                         |
 
-### ب. رد طلب النقل (TRANSFER_RESPONSE)
-يرسلها المستقبل للموافقة على البدء أو الرفض أو التحديد للاستئناف.
+The instance name is `dl-<opaque id>`. The user's device name is **not**
+broadcast — it is exchanged only after the channel is authenticated.
+
+Trust is bootstrapped by the QR code the desktop displays, which encodes:
 
 ```json
 {
-  "type": "TRANSFER_RESPONSE",
-  "timestamp": 1724074805000,
-  "payload": {
-    "transfer_id": "transfer_uuid_12345",
-    "accepted": true,
-    "reason": "approved", // or "user_rejected", "insufficient_storage"
-    "files_resume_info": [
-      {
-        "file_id": "file_uuid_abcde",
-        "bytes_received": 0 // إذا كان الملف جديداً، أو قيمة البايتات السابقة للاستئناف
-      }
-    ]
-  }
+  "version": 2,
+  "ip": "192.168.1.20",
+  "control_port": 50321,
+  "data_port": 50322,
+  "device_id": "win_pc_ab12cd34ef56",
+  "device_name": "AIHMO-PC",
+  "tls_fingerprint": "<64 hex chars, SHA-256 of the DER certificate>",
+  "public_key": "<64 hex chars, Ed25519>"
 }
 ```
 
-### ج. أوامر التحكم بالتدفق (TRANSFER_CONTROL)
-لإيقاف، استكمال، أو إلغاء النقل الجاري.
+The phone stores the fingerprint and pins it. A certificate that does not match
+is rejected — this is what makes a self-signed certificate safe here, and it is
+why a device that has not been paired by QR cannot be connected to at all.
 
-```json
-{
-  "type": "TRANSFER_CONTROL",
-  "timestamp": 1724074810000,
-  "payload": {
-    "transfer_id": "transfer_uuid_12345",
-    "action": "PAUSE" // "PAUSE" | "RESUME" | "CANCEL"
-  }
-}
+## 2. Control channel — `wss://<ip>:50321/control`
+
+TLS, with the phone pinning the desktop's certificate.
+
+### Handshake
+
+```
+desktop → phone   AUTH_CHALLENGE { challenge, server_public_key }
+phone   → desktop AUTH_RESPONSE  { device_id, device_name, platform,
+                                   public_key, signature, tcp_port,
+                                   data_fingerprint }
+desktop → phone   AUTH_OK        { session_id, session_token, expires_at }
+                  ...or AUTH_FAILED, and the connection closes
 ```
 
----
+`signature` is Ed25519 over the ASCII bytes of `"<challenge>:<device_id>"`.
+Binding the device id into the signed payload means a captured signature cannot
+be replayed under a different identity.
 
-## 2. قناة البيانات (Raw TCP Data Channel)
-بعد موافقة المستقبل عبر WebSocket، يفتح المرسل مقبس TCP مخصص لنقل الملف. يتم نقل البيانات في أجزاء (Chunks) مغلفة ببنية ثنائية (Binary Frame) لضمان الأمان والتحقق من سلامة الأجزاء:
+The desktop then checks:
 
-### بنية جزء النقل الثنائي (Binary Chunk Frame Structure)
-تتكون كل حزمة مرسلة عبر مقبس الـ TCP من ترويسة (Header) ثابتة الطول تليها البيانات والتحقق:
+1. The signature verifies against the presented `public_key`.
+2. That public key matches the one already bound to this `device_id`; a known
+   device presenting a new key is rejected as impersonation.
+3. The device is not blocked.
 
-```text
-┌──────────────────────────┬──────────────────────────┬──────────────────────────┬──────────────────────────┐
-│  Chunk Index (4 Bytes)   │   Data Length (4 Bytes)  │   Binary Data (N Bytes)  │  Chunk SHA-256 (32 Bytes)│
-└──────────────────────────┴──────────────────────────┴──────────────────────────┴──────────────────────────┘
+A device is **not** trusted merely by connecting. `is_trusted` starts false and
+is only set by the user.
+
+`data_fingerprint` is the phone's own certificate fingerprint, used to pin the
+desktop→phone data channel. It is only believed because it arrives inside this
+already-authenticated exchange.
+
+### Authenticated messages
+
+Every message after `AUTH_OK` must carry `session_token`. A message with a
+missing, wrong, or expired token closes the connection.
+
+| Type               | Direction | Purpose                                |
+|--------------------|-----------|----------------------------------------|
+| `TRANSFER_REQUEST` | both      | offer a file, awaiting consent         |
+| `TRANSFER_RESPONSE`| both      | `{ transfer_id, accepted }`            |
+| `TRANSFER_CONTROL` | both      | `PAUSE` / `RESUME` / `CANCEL`          |
+| `HEARTBEAT`        | phone     | liveness; answered by `HEARTBEAT_ACK`  |
+| `CLIPBOARD_SYNC`   | both      | clipboard content                      |
+| `LINK_SHARE`       | both      | a URL to open on the other device      |
+
+## 3. Consent
+
+`TRANSFER_REQUEST` never auto-accepts. The receiving side raises a dialog and
+waits up to **30 seconds**; a timeout is a rejection. Only on acceptance is the
+`transfer_id` registered with the data channel.
+
+## 4. Data channel — TLS on port 50322
+
+The receiver's certificate is pinned: by QR fingerprint for phone→desktop, by
+`data_fingerprint` for desktop→phone.
+
+### Preamble
+
+| Direction        | Preamble                                            |
+|------------------|-----------------------------------------------------|
+| phone → desktop  | `transfer_id` (36 B ASCII) + `session_token` (36 B) |
+| desktop → phone  | `transfer_id` (36 B ASCII)                          |
+
+The desktop verifies both that the `transfer_id` was approved **and** that the
+session token matches the session that requested it, so a second device on the
+network cannot ride an approval it did not earn.
+
+### Frames
+
+```
+[ chunk_index : u32 big-endian ]
+[ data_len    : u32 big-endian ]   0 < data_len <= 4 MiB
+[ data        : data_len bytes ]
+[ sha256      : 32 bytes        ]
 ```
 
-* **Chunk Index:** رقم تسلسلي يبدأ من `0` للجزء الأول للملف، ويستخدم للتأكد من وصول الأجزاء بالترتيب ولدعم ميزة الاستئناف.
-* **Data Length:** طول مصفوفة البايتات الفعلية للجزء (القيمة الافتراضية للجزء هي `1048576` بايت أي 1 MB).
-* **Binary Data:** محتوى الملف الفعلي لهذا الجزء.
-* **Chunk SHA-256:** كود التحقق من سلامة هذا الجزء تحديداً للتأكد من عدم وجود أخطاء في الذاكرة أثناء النقل.
+A chunk whose SHA-256 does not match aborts the transfer and deletes the
+partial file. `data_len` outside the valid range aborts immediately — it would
+otherwise be an allocation the sender controls.
+
+The stream ends when the connection closes.
+
+## 5. Storage and progress
+
+Received files land in `Downloads/DeviceLink` (desktop) or the app-private
+`DeviceLink` folder (phone). Filenames are stripped of path separators and the
+resolved path is verified to stay inside that directory.
+
+Progress is persisted at most every 500 ms, or on a 10% jump. Writing once per
+chunk previously capped throughput around 5 MB/s and wore down flash storage;
+the UI updates from memory and is unaffected.
+
+## 6. Key storage
+
+| Material                 | Desktop                                    | Phone                          |
+|--------------------------|--------------------------------------------|--------------------------------|
+| TLS certificate + key    | `%LOCALAPPDATA%\DeviceLink\security\`      | PKCS#12 in app-private storage |
+| Ed25519 identity         | `identity.pk8`, same folder                | raw seed in app-private storage|
+| Paired peers             | in-memory device registry                  | `SharedPreferences`            |
+
+Both identities persist across restarts, so a fingerprint a peer pinned stays
+valid.

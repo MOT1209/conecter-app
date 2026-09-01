@@ -1,8 +1,8 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
-import { Upload, Download, FolderOpen, X, Send, Wifi, Clipboard, Link } from 'lucide-react';
+import { useState, useEffect, useCallback } from 'react';
+import { Upload, Download, FolderOpen, X, Send, Wifi, Clipboard } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { metadata } from '@tauri-apps/plugin-fs';
+import { stat } from '@tauri-apps/plugin-fs';
 import QRCode from 'qrcode';
 import { DeviceCard, Device } from '../components/DeviceCard';
 import { TransferCard, Transfer } from '../components/TransferCard';
@@ -10,6 +10,17 @@ import { StatusBadge } from '../components/StatusBadge';
 import { useToast } from '../components/Toast';
 
 interface SystemInfo { ip: string; port: number; device_name: string; device_id: string; }
+
+interface PairingPayload {
+  version: number;
+  ip: string;
+  control_port: number;
+  data_port: number;
+  device_id: string;
+  device_name: string;
+  tls_fingerprint: string;
+  public_key: string;
+}
 interface Props {
   devices: Device[];
   transfers: Transfer[];
@@ -34,23 +45,48 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) 
   const [sending, setSending] = useState(false);
   const [clipboardContent, setClipboardContent] = useState('');
   const [clipboardSyncEnabled, setClipboardSyncEnabled] = useState(true);
+  const [fingerprint, setFingerprint] = useState('');
 
   const activeTransfers = transfers.filter(t => t.status === 'transferring' || t.status === 'paused');
   const recentTransfers = transfers.slice(0, 5);
   const connectedDevices = devices.filter(d => d.status === 'online');
 
-  // Generate QR locally — no external API
+  // Generate QR locally — no external API.
+  // The payload carries the TLS certificate fingerprint: the phone pins it and
+  // refuses any other certificate, which is what makes the self-signed
+  // certificate safe against a man in the middle on the same Wi-Fi.
   useEffect(() => {
     if (!systemInfo) return;
-    const payload = JSON.stringify({
-      id: systemInfo.device_id,
-      ip: systemInfo.ip,
-      port: systemInfo.port,
-    });
-    QRCode.toDataURL(payload, {
-      width: 180, margin: 1,
-      color: { dark: '#00BFA5', light: '#FFFFFF' },
-    }).then(setQrDataUrl).catch(() => {});
+    let cancelled = false;
+
+    invoke<PairingPayload>('get_pairing_payload')
+      .then(payload => {
+        if (cancelled) return;
+        setFingerprint(payload.tls_fingerprint);
+
+        // Keep the payload small: a dense QR at this size is unscannable on a
+        // phone camera. Short keys, and no public key — the certificate
+        // fingerprint is the trust anchor, and the key arrives over the
+        // channel that fingerprint already authenticates.
+        const compact = {
+          v: payload.version,
+          ip: payload.ip,
+          cp: payload.control_port,
+          dp: payload.data_port,
+          id: payload.device_id,
+          fp: payload.tls_fingerprint,
+        };
+
+        return QRCode.toDataURL(JSON.stringify(compact), {
+          width: 320,
+          margin: 2,
+          errorCorrectionLevel: 'L',
+          color: { dark: '#0B1120', light: '#FFFFFF' },
+        }).then(url => { if (!cancelled) setQrDataUrl(url); });
+      })
+      .catch(() => {});
+
+    return () => { cancelled = true; };
   }, [systemInfo]);
 
   // Handle clipboard paste
@@ -81,7 +117,7 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) 
       for (const p of paths) {
         let size = 0;
         try {
-          const meta = await metadata(p);
+          const meta = await stat(p);
           size = Number(meta.size);
         } catch { /* size stays 0 if metadata fails */ }
         files.push({
@@ -114,10 +150,11 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) 
 
     for (const file of selectedFiles) {
       try {
+        // The backend resolves the address and the pinned certificate from the
+        // live authenticated session, so only the device id travels from here.
         await invoke<string>('send_file', {
           filePath: file.path,
-          deviceIp: (device as any).ip,
-          deviceTcpPort: (device as any).tcpPort,
+          deviceId: device.id,
         });
         successCount++;
       } catch (err) {
@@ -185,7 +222,9 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) 
               <>
                 <div className="qr-code-label">كود الاقتران</div>
                 <div className="qr-code-value mono">
-                  {systemInfo.device_id.slice(0, 4).toUpperCase()}-{systemInfo.device_id.slice(4, 8).toUpperCase()}
+                  {fingerprint
+                    ? `${fingerprint.slice(0, 4)}-${fingerprint.slice(4, 8)}`.toUpperCase()
+                    : '••••-••••'}
                 </div>
                 <div className="qr-ip text-secondary">
                   {systemInfo.ip}:{systemInfo.port}
