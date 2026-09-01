@@ -2,6 +2,7 @@ package com.example.devicelink.network
 
 import android.content.Context
 import android.util.Log
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -14,14 +15,16 @@ import kotlinx.serialization.json.Json
  */
 @Serializable
 data class PairingPayload(
-    val version: Int = 1,
-    val ip: String,
-    val control_port: Int = 50321,
-    val data_port: Int = 50322,
-    val device_id: String,
-    val device_name: String,
-    val tls_fingerprint: String,
-    val public_key: String
+    @SerialName("v")  val version: Int = 2,
+    @SerialName("ip") val ip: String,
+    @SerialName("cp") val controlPort: Int = 50321,
+    @SerialName("dp") val dataPort: Int = 50322,
+    @SerialName("id") val deviceId: String,
+    @SerialName("fp") val tlsFingerprint: String,
+    /** Optional: the desktop's Ed25519 key. The certificate pin is the trust
+     *  anchor, so the key does not need to travel in the QR. */
+    @SerialName("pk") val publicKey: String? = null,
+    @SerialName("n")  val deviceName: String = "الكمبيوتر"
 )
 
 /**
@@ -42,16 +45,16 @@ class PairingStore(context: Context) {
             return runCatching { parser.decodeFromString<PairingPayload>(raw) }
                 .onFailure { Log.w(TAG, "رمز QR غير صالح", it) }
                 .getOrNull()
-                ?.takeIf { it.tls_fingerprint.length == 64 && it.public_key.length == 64 }
+                ?.takeIf { it.tlsFingerprint.length == 64 && it.ip.isNotBlank() }
         }
     }
 
     fun save(payload: PairingPayload) {
         prefs.edit()
-            .putString(key(payload.device_id), json.encodeToString(payload))
-            .putString(fingerprintByIpKey(payload.ip), payload.tls_fingerprint.lowercase())
+            .putString(key(payload.deviceId), json.encodeToString(payload))
+            .putString(fingerprintByIpKey(payload.ip), payload.tlsFingerprint.lowercase())
             .apply()
-        Log.d(TAG, "تم حفظ الاقتران مع ${payload.device_name}")
+        Log.d(TAG, "تم حفظ الاقتران مع ${payload.deviceName}")
     }
 
     fun get(deviceId: String): PairingPayload? =
@@ -63,7 +66,7 @@ class PairingStore(context: Context) {
      * first, then falls back to the address it was last paired at.
      */
     fun fingerprintFor(deviceId: String, ip: String): String? =
-        get(deviceId)?.tls_fingerprint?.lowercase()
+        get(deviceId)?.tlsFingerprint?.lowercase()
             ?: prefs.getString(fingerprintByIpKey(ip), null)
 
     fun all(): List<PairingPayload> =

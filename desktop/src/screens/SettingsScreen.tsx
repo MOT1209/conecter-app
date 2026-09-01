@@ -37,21 +37,41 @@ function Section({ title, icon, children }: { title: string; icon: React.ReactNo
   );
 }
 
+/** Preferences the backend does not own yet; kept so they survive navigation. */
+function usePref(key: string, fallback: boolean) {
+  const [value, setValue] = useState(() => {
+    try {
+      const stored = localStorage.getItem(`devicelink.${key}`);
+      return stored === null ? fallback : stored === 'true';
+    } catch {
+      return fallback;
+    }
+  });
+
+  const update = (v: boolean) => {
+    setValue(v);
+    try { localStorage.setItem(`devicelink.${key}`, String(v)); } catch { /* private mode */ }
+  };
+
+  return [value, update] as const;
+}
+
 export function SettingsScreen({ theme, onThemeChange }: Props) {
-  const [deviceName, setDeviceName] = useState('My Windows PC');
-  const [autoDiscover, setAutoDiscover] = useState(true);
-  const [autoAccept, setAutoAccept] = useState(false);
-  const [askBeforeReceive, setAskBeforeReceive] = useState(true);
+  const [systemInfo, setSystemInfo] = useState<{ device_name: string; tls_fingerprint: string } | null>(null);
   const [concurrent, setConcurrent] = useState(2);
-  const [requireConfirm, setRequireConfirm] = useState(true);
   const [clipboardSync, setClipboardSync] = useState(true);
   const [clipboardAuto, setClipboardAuto] = useState(true);
-  const [autoReconnect, setAutoReconnect] = useState(true);
-  const [bluetoothFallback, setBluetoothFallback] = useState(true);
+  const [autoDiscover, setAutoDiscover] = usePref('autoDiscover', true);
+  const [autoReconnect, setAutoReconnect] = usePref('autoReconnect', true);
+  const [bluetoothFallback, setBluetoothFallback] = usePref('bluetoothFallback', true);
 
   useEffect(() => {
     invoke<boolean>('get_clipboard_sync_enabled').then(setClipboardSync).catch(() => {});
     invoke<boolean>('get_clipboard_auto_sync').then(setClipboardAuto).catch(() => {});
+    invoke<number>('get_active_transfer_count').catch(() => {});
+    invoke<{ device_name: string; tls_fingerprint: string }>('get_system_info')
+      .then(setSystemInfo)
+      .catch(() => {});
   }, []);
 
   const handleClipboardSync = async (v: boolean) => {
@@ -77,8 +97,8 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
 
       {/* General */}
       <Section title="عام" icon={<Globe size={16} />}>
-        <SettingRow label="اسم الجهاز" sub="هذا الاسم يظهر للأجهزة الأخرى">
-          <input className="input" style={{ width: 200 }} value={deviceName} onChange={e => setDeviceName(e.target.value)} />
+        <SettingRow label="اسم الجهاز" sub="يُؤخذ من اسم الكمبيوتر، ولا يُبَث على الشبكة قبل الاقتران">
+          <span className="text-secondary mono">{systemInfo?.device_name ?? '…'}</span>
         </SettingRow>
         <div className="divider" style={{ margin: 0 }} />
         <SettingRow label="المظهر">
@@ -138,27 +158,31 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
           </div>
         </SettingRow>
         <div className="divider" style={{ margin: 0 }} />
-        <SettingRow label="قبول تلقائي">
-          <Toggle checked={autoAccept} onChange={setAutoAccept} />
-        </SettingRow>
-        <div className="divider" style={{ margin: 0 }} />
-        <SettingRow label="السؤال قبل الاستقبال">
-          <Toggle checked={askBeforeReceive} onChange={setAskBeforeReceive} />
+        <SettingRow label="السؤال قبل الاستقبال" sub="كل ملف وارد يحتاج موافقتك — لا يمكن تعطيله">
+          <span className="badge badge-success">مفعّل دائماً</span>
         </SettingRow>
       </Section>
 
       {/* Security */}
       <Section title="الأمان" icon={<Shield size={16} />}>
-        <SettingRow label="تأكيد قبل الاتصال" sub="اطلب موافقتك عند كل اتصال جديد">
-          <Toggle checked={requireConfirm} onChange={setRequireConfirm} />
+        <SettingRow label="التشفير" sub="TLS على قناتي التحكم والبيانات">
+          <span className="badge badge-success">مفعّل</span>
+        </SettingRow>
+        <div className="divider" style={{ margin: 0 }} />
+        <SettingRow label="مصادقة الأجهزة" sub="توقيع Ed25519 قبل قبول أي أمر">
+          <span className="badge badge-success">مفعّلة</span>
         </SettingRow>
         <div className="divider" style={{ margin: 0 }} />
         <SettingRow label="مدة الجلسة" sub="انتهاء صلاحية الجلسة تلقائياً">
           <span className="badge badge-info">60 دقيقة</span>
         </SettingRow>
         <div className="divider" style={{ margin: 0 }} />
-        <SettingRow label="التشفير">
-          <span className="badge badge-medium">قريبًا — غير مفعّل بعد</span>
+        <SettingRow label="بصمة الشهادة" sub="قارنها بما يظهر على هاتفك عند الاقتران">
+          <span className="text-secondary mono" style={{ fontSize: 12 }}>
+            {systemInfo?.tls_fingerprint
+              ? `${systemInfo.tls_fingerprint.slice(0, 4)}-${systemInfo.tls_fingerprint.slice(4, 8)}`.toUpperCase()
+              : '…'}
+          </span>
         </SettingRow>
       </Section>
 
@@ -175,7 +199,7 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
 
       {/* About */}
       <Section title="حول التطبيق" icon={<Info size={16} />}>
-        <SettingRow label="الإصدار"><span className="text-secondary">0.1.0</span></SettingRow>
+        <SettingRow label="الإصدار"><span className="text-secondary">0.2.0</span></SettingRow>
         <div className="divider" style={{ margin: 0 }} />
         <SettingRow label="الخصوصية">
           <button className="btn btn-ghost btn-sm">عرض</button>

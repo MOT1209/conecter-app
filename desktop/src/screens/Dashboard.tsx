@@ -45,6 +45,7 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) 
   const [sending, setSending] = useState(false);
   const [clipboardContent, setClipboardContent] = useState('');
   const [clipboardSyncEnabled, setClipboardSyncEnabled] = useState(true);
+  const [fingerprint, setFingerprint] = useState('');
 
   const activeTransfers = transfers.filter(t => t.status === 'transferring' || t.status === 'paused');
   const recentTransfers = transfers.slice(0, 5);
@@ -61,9 +62,26 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) 
     invoke<PairingPayload>('get_pairing_payload')
       .then(payload => {
         if (cancelled) return;
-        return QRCode.toDataURL(JSON.stringify(payload), {
-          width: 180, margin: 1,
-          color: { dark: '#00BFA5', light: '#FFFFFF' },
+        setFingerprint(payload.tls_fingerprint);
+
+        // Keep the payload small: a dense QR at this size is unscannable on a
+        // phone camera. Short keys, and no public key — the certificate
+        // fingerprint is the trust anchor, and the key arrives over the
+        // channel that fingerprint already authenticates.
+        const compact = {
+          v: payload.version,
+          ip: payload.ip,
+          cp: payload.control_port,
+          dp: payload.data_port,
+          id: payload.device_id,
+          fp: payload.tls_fingerprint,
+        };
+
+        return QRCode.toDataURL(JSON.stringify(compact), {
+          width: 320,
+          margin: 2,
+          errorCorrectionLevel: 'L',
+          color: { dark: '#0B1120', light: '#FFFFFF' },
         }).then(url => { if (!cancelled) setQrDataUrl(url); });
       })
       .catch(() => {});
@@ -204,7 +222,9 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) 
               <>
                 <div className="qr-code-label">كود الاقتران</div>
                 <div className="qr-code-value mono">
-                  {systemInfo.device_id.slice(0, 4).toUpperCase()}-{systemInfo.device_id.slice(4, 8).toUpperCase()}
+                  {fingerprint
+                    ? `${fingerprint.slice(0, 4)}-${fingerprint.slice(4, 8)}`.toUpperCase()
+                    : '••••-••••'}
                 </div>
                 <div className="qr-ip text-secondary">
                   {systemInfo.ip}:{systemInfo.port}

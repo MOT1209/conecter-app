@@ -86,10 +86,10 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         _pairingRequired.value = null
         linkClient.connectToPC(
             payload.ip,
-            payload.control_port,
-            payload.device_id,
-            payload.device_name,
-            payload.tls_fingerprint
+            payload.controlPort,
+            payload.deviceId,
+            payload.deviceName,
+            payload.tlsFingerprint
         )
         return true
     }
