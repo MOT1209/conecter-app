@@ -1,89 +1,90 @@
 <div align="center">
 
-# 🔗 DeviceLink
+<img src=".github/assets/logo.png" width="84" alt="DeviceLink">
 
-**اربط هاتفك بحاسوبك عبر شبكتك المحلية — نقل ملفات، مزامنة حافظة، ومشاركة روابط.
-بلا سحابة، بلا خوادم، بلا إنترنت.**
+# DeviceLink
 
-<br>
+Secure file transfer between your phone and PC — over your local network.
+No cloud, no account, no internet.
 
-![Platform](https://img.shields.io/badge/platform-Android%20%2B%20Windows-2DD4BF?style=flat-square)
-![Desktop](https://img.shields.io/badge/desktop-Tauri%202%20·%20Rust%20·%20React%2019-131D30?style=flat-square)
-![Mobile](https://img.shields.io/badge/mobile-Kotlin%20·%20Compose%20·%20Material%203-131D30?style=flat-square)
-![Version](https://img.shields.io/badge/version-0.2.0-2DD4BF?style=flat-square)
-![Transport](https://img.shields.io/badge/transport-LAN%20only-16A34A?style=flat-square)
+[![Release](https://github.com/MOT1209/conecter-app/actions/workflows/release.yml/badge.svg)](https://github.com/MOT1209/conecter-app/actions/workflows/release.yml)
+[![Latest release](https://img.shields.io/github/v/release/MOT1209/conecter-app?include_prereleases&sort=semver)](https://github.com/MOT1209/conecter-app/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/MOT1209/conecter-app)](LICENSE)
+![Platforms](https://img.shields.io/badge/platform-Android%20%7C%20Windows-informational)
 
-<br>
+**English** · [العربية](#arabic)
 
-### [⬇️ تنزيل أحدث نسخة](../../releases/latest)
+[Download](#download) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Security](#security) · [Protocol](shared/protocol.md)
 
 </div>
 
 ---
 
-<div dir="rtl">
-
-## ⬇️ التنزيل
-
-من [**صفحة الإصدارات**](../../releases/latest):
-
-| المنصّة | الملف | ملاحظة |
-|---|---|---|
-| Android | `DeviceLink-<الإصدار>.apk` | فعّل «تثبيت تطبيقات غير معروفة» للمصدر |
-| Windows | `DeviceLink-<الإصدار>_x64-setup.exe` أو `…_x64_en-US.msi` | غير موقّع Authenticode → SmartScreen: «مزيد من المعلومات ← تشغيل على أي حال» |
-
-التحديث = تنزيل النسخة الأحدث (لا تحديث ذاتي داخل التطبيق).
-
----
-
-## لماذا DeviceLink؟
+## Features
 
 | | |
 |---|---|
-| 📁 **نقل الملفات** | تدفّق TCP مباشر عبر الشبكة — بلا رفع، بلا حدود حجم، بلا انتظار |
-| 📋 **مزامنة الحافظة** | انسخ نصاً على جهاز، يظهر فوراً على الآخر |
-| 🔗 **مشاركة الروابط** | افتح رابطاً من متصفح جهاز على الجهاز الآخر بنقرة |
-| 📡 **اكتشاف تلقائي** | mDNS يجد الأجهزة على الشبكة — بلا إدخال IP يدوي |
-| 🔐 **اقتران مرة واحدة** | مسح QR + تثبيت بصمة الشهادة، ثم الجهاز موثوق |
-| 🛡️ **موافقة صريحة** | لا يُكتب أي ملف وارد إلى القرص قبل قبولك له |
+| **File transfer** | Direct TCP stream over the LAN — no upload, no size limit, no wait |
+| **Clipboard sync** | Copy text on one device, it appears on the other |
+| **Link sharing** | Open a URL from one device's browser on the other with one tap |
+| **Auto-discovery** | mDNS finds devices on the network — no manual IP entry |
+| **One-time pairing** | Scan a QR code, pin the certificate fingerprint, and the device is trusted |
+| **Explicit consent** | No incoming file is written to disk before you accept it |
 
 ---
 
-## الأمان — الإصدار 0.2.0
+## Security
 
-| الطبقة | التفاصيل |
+Version 2 of the protocol replaces the plaintext v1. Threat model: a LAN you don't
+control (café, office, shared flat) where an attacker can read and inject traffic
+and answer mDNS. It does not defend against code execution on the device itself.
+
+| Layer | Detail |
 |---|---|
-| التشفير | **TLS** على قناتي التحكم (`:50321`) والبيانات (`:50322`) |
-| ربط الثقة | الهاتف يثبّت **بصمة شهادة** الحاسوب ويرفض أي شهادة أخرى — يمنع رجل في المنتصف على نفس الـ Wi-Fi |
-| مصادقة الأوامر | توقيع **Ed25519** على كل أمر قبل تنفيذه |
-| بوابة القبول | حوار موافقة يوقف الكتابة على القرص؛ انتهاء المهلة = رفض |
-| مدة الجلسة | انتهاء صلاحية تلقائي بعد 60 دقيقة |
-| حماية المسار | `canonicalPath` في `TcpReceiver` يمنع Path Traversal |
-| النطاق | كل الاتصالات تبقى داخل الشبكة المحلية — لا منفذ خارجي |
+| Encryption | **TLS** on both the control (`:50321`) and data (`:50322`) channels |
+| Trust anchor | The phone pins the computer's **certificate fingerprint** and rejects any other certificate — blocks a man in the middle on the same Wi-Fi |
+| Command auth | **Ed25519** signature on every control message before it is acted on |
+| Consent gate | An approval dialog blocks any disk write; letting it time out is a rejection |
+| Session | Automatic expiry after 60 minutes |
+| Path safety | `canonicalPath` guard in `TcpReceiver` prevents path traversal |
+| Scope | All connections stay on the local network — no external port |
+
+Full specification: [`shared/protocol.md`](shared/protocol.md).
 
 ---
 
-## التقنيات
+## Tech stack
 
-**سطح المكتب** &nbsp;·&nbsp; Tauri 2 · Rust · React 19 · TypeScript · Vite · `tokio-tungstenite` · `mdns-sd`
+**Desktop** — Tauri 2 · Rust · React 19 · TypeScript · Vite · `tokio-tungstenite` · `mdns-sd`
 
-**Android** &nbsp;·&nbsp; Kotlin · Jetpack Compose · Material 3 · Coroutines · StateFlow · CameraX · NSD/mDNS
+**Android** — Kotlin · Jetpack Compose · Material 3 · Coroutines · StateFlow · CameraX · NSD/mDNS
 
 ---
 
-## البدء السريع
+## Download
 
-### 1 · المتطلبات
+From the [**releases page**](https://github.com/MOT1209/conecter-app/releases/latest):
 
-| الأداة | الإصدار | التحقق |
+| Platform | File | Note |
+|---|---|---|
+| Android | `DeviceLink-<version>.apk` | Enable "Install unknown apps" for your browser / file manager |
+| Windows | `DeviceLink-<version>_x64-setup.exe` or `…_x64_en-US.msi` | Not Authenticode-signed → SmartScreen: **More info → Run anyway** |
+
+Updating means downloading the newer build — there is no in-app auto-update.
+
+---
+
+## Quick start
+
+| Tool | Version | Check |
 |---|---|---|
 | Node.js | 18+ | `node --version` |
 | Rust + Cargo | 1.70+ | `rustc --version` |
-| Microsoft C++ Build Tools | — | مطلوب لـ Tauri على Windows |
-| Android Studio | Iguana+ | لبناء تطبيق الهاتف |
+| Microsoft C++ Build Tools | — | required for Tauri on Windows |
+| Android Studio | Iguana+ | to build the mobile app |
 
 <details>
-<summary>تثبيت المتطلبات على Windows بأمر واحد</summary>
+<summary>Install the prerequisites on Windows</summary>
 
 ```powershell
 winget install OpenJS.NodeJS.LTS
@@ -92,10 +93,10 @@ winget install Microsoft.VisualStudio.2022.BuildTools `
   --override "--quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 ```
 
-أغلق الطرفية وأعد فتحها بعد الانتهاء.
+Close and reopen the terminal afterwards.
 </details>
 
-### 2 · تشغيل سطح المكتب
+**Desktop**
 
 ```powershell
 cd desktop
@@ -103,26 +104,27 @@ npm install
 npm run tauri dev
 ```
 
-### 3 · تشغيل Android
+**Android**
 
 ```powershell
 cd android
 .\gradlew.bat installDebug
 ```
 
-أو افتح مجلد `android/` في Android Studio واضغط **▶**.
+Or open `android/` in Android Studio and press Run.
 
-> **الشرط الوحيد:** الجهازان على نفس شبكة Wi-Fi. امسح QR من شاشة الربط في التطبيق.
+> The phone and the computer must be on the same Wi-Fi network. Pair by scanning
+> the QR code on the pairing screen.
 
 ---
 
-## كيف يعمل الاتصال
+## How it works
 
 ```
-مسح QR  →  اكتشاف mDNS  →  مصافحة TLS + تثبيت البصمة  →  قناة تحكم :50321  →  تدفّق بيانات :50322
+Scan QR  →  mDNS discovery  →  TLS handshake + fingerprint pin  →  control :50321  →  data stream :50322
 ```
 
-رسالة `TRANSFER_REQUEST` عبر قناة التحكم:
+`TRANSFER_REQUEST` over the control channel:
 
 ```json
 {
@@ -134,63 +136,119 @@ cd android
 }
 ```
 
-المواصفة الكاملة: [`shared/protocol.md`](shared/protocol.md)
-
 ---
 
-## هيكل المشروع
+## Project layout
 
 ```
-conecter-app/
-├─ android/                         Kotlin + Jetpack Compose
-│  └─ app/src/main/java/com/example/devicelink/
-│     ├─ network/                   DeviceLinkClient · TcpReceiver · SecureChannel
-│     ├─ theme/                     Color · Theme · Type
-│     └─ ui/                        splash · onboarding · home · discovery ·
-│                                   pairing · transfer · history · settings
-│
-├─ desktop/                         Tauri 2 + React + TypeScript
-│  ├─ src/
-│  │  ├─ screens/                   Dashboard · History · Settings
-│  │  ├─ components/                DeviceCard · TransferCard · Toast · …
-│  │  ├─ lib/format.ts              مُنسّقات العرض المشتركة
-│  │  └─ tokens.css                 رموز نظام التصميم
-│  └─ src-tauri/src/
-│     ├─ network.rs                 خادم TLS للتحكم + البيانات
-│     ├─ connection_manager.rs      الأجهزة الموثوقة والمحظورة
-│     ├─ clipboard_sync.rs
-│     └─ transfer_optimizer.rs
-│
-├─ shared/protocol.md               مواصفة رسائل JSON
-└─ docs/                            مواصفة التصميم · مراجعة UI/UX · خطة الإصلاح
+android/    Kotlin + Jetpack Compose
+  app/src/main/java/com/example/devicelink/
+    network/   DeviceLinkClient · TcpReceiver · SecureChannel
+    theme/     Color · Theme · Type
+    ui/        splash · onboarding · home · discovery · pairing · transfer · history · settings
+
+desktop/    Tauri 2 + React + TypeScript
+  src/
+    screens/       Dashboard · History · Settings
+    components/     DeviceCard · TransferCard · Toast · …
+    lib/format.ts  shared display formatters
+    tokens.css     design-system tokens
+  src-tauri/src/
+    network.rs             TLS control + data server
+    connection_manager.rs  trusted / blocked devices
+    clipboard_sync.rs
+    transfer_optimizer.rs
+
+shared/protocol.md   JSON message spec
+docs/                design spec · UI/UX review · releasing
 ```
 
 ---
 
-## التوثيق
+## Releasing
 
-| المستند | الوصف |
+Push a `vX.Y.Z` tag and [the release workflow](.github/workflows/release.yml)
+builds the signed APK and Windows installers and publishes them to a GitHub
+Release. Details and required secrets: [`docs/RELEASING.md`](docs/RELEASING.md).
+
+---
+
+## Documentation
+
+| Document | About |
 |---|---|
-| [`shared/protocol.md`](shared/protocol.md) | بروتوكول الاتصال |
-| [`docs/UI-UX-Design-Spec.md`](docs/UI-UX-Design-Spec.md) | نظام التصميم وخريطة الشاشات |
-| [`docs/ui-ux-review.html`](docs/ui-ux-review.html) | مراجعة واجهة الاستخدام |
-| [`docs/ui-ux-fix-plan.md`](docs/ui-ux-fix-plan.md) | خطة الإصلاح وسجل التنفيذ |
-| [`docs/RELEASING.md`](docs/RELEASING.md) | كيفية قصّ إصدار جديد (وسم `v*` → بناء ونشر تلقائي) |
+| [`shared/protocol.md`](shared/protocol.md) | Wire protocol |
+| [`docs/UI-UX-Design-Spec.md`](docs/UI-UX-Design-Spec.md) | Design system and screen map |
+| [`docs/ui-ux-review.html`](docs/ui-ux-review.html) | UI/UX review |
+| [`docs/ui-ux-fix-plan.md`](docs/ui-ux-fix-plan.md) | Remediation plan and log |
+| [`docs/RELEASING.md`](docs/RELEASING.md) | How to cut a release |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Dev setup, conventions, roadmap |
 
 ---
 
-## إصدار نسخة جديدة
+## License
 
-ادفع وسماً `vX.Y.Z` فيبني [الوركفلو](.github/workflows/release.yml) APK ومثبّتات
-Windows وينشرها في Release تلقائياً. التفاصيل والأسرار المطلوبة: [`docs/RELEASING.md`](docs/RELEASING.md).
+[MIT](LICENSE) © 2026 DeviceLink contributors
 
 ---
 
-## قبل الإصدار
+<a id="arabic"></a>
 
-- [ ] تغيير معرّف حزمة Android من `com.example.devicelink` إلى نطاق مملوك
-- [ ] استكمال دعم RTL والخط العربي على Android
-- [ ] توليد رموز التصميم من مصدر واحد (`design/tokens.json`)
-- [ ] إضافة ملف `LICENSE`
+<div dir="rtl">
+
+## DeviceLink — بالعربية
+
+**نقل ملفات آمن بين هاتفك وحاسوبك عبر شبكتك المحلية. بلا سحابة، بلا حساب، بلا إنترنت.**
+
+[الإنجليزية ↑](#devicelink)
+
+### المميزات
+
+| | |
+|---|---|
+| **نقل الملفات** | تدفّق TCP مباشر عبر الشبكة — بلا رفع، بلا حدود حجم، بلا انتظار |
+| **مزامنة الحافظة** | انسخ نصاً على جهاز، يظهر فوراً على الآخر |
+| **مشاركة الروابط** | افتح رابطاً من متصفح جهاز على الجهاز الآخر بنقرة |
+| **اكتشاف تلقائي** | mDNS يجد الأجهزة على الشبكة — بلا إدخال IP يدوي |
+| **اقتران مرة واحدة** | امسح QR وثبّت بصمة الشهادة، ثم يصبح الجهاز موثوقاً |
+| **موافقة صريحة** | لا يُكتب أي ملف وارد إلى القرص قبل قبولك له |
+
+### التنزيل
+
+من [**صفحة الإصدارات**](https://github.com/MOT1209/conecter-app/releases/latest):
+
+| المنصّة | الملف | ملاحظة |
+|---|---|---|
+| Android | `DeviceLink-<الإصدار>.apk` | فعّل «تثبيت تطبيقات غير معروفة» |
+| Windows | `DeviceLink-<الإصدار>_x64-setup.exe` أو `…_x64_en-US.msi` | غير موقّع Authenticode → SmartScreen: «مزيد من المعلومات ← تشغيل على أي حال» |
+
+التحديث = تنزيل النسخة الأحدث؛ لا تحديث ذاتي داخل التطبيق.
+
+### البدء السريع
+
+المتطلبات: Node.js 18+ · Rust 1.70+ · Microsoft C++ Build Tools (لـ Windows) ·
+Android Studio (للهاتف).
+
+```powershell
+# سطح المكتب
+cd desktop && npm install && npm run tauri dev
+
+# أندرويد
+cd android && .\gradlew.bat installDebug
+```
+
+> الهاتف والحاسوب على نفس شبكة Wi-Fi. الاقتران بمسح QR من شاشة الربط.
+
+### الأمان (نسخة البروتوكول 2)
+
+- **TLS** على قناتي التحكم (`:50321`) والبيانات (`:50322`).
+- الهاتف يثبّت **بصمة شهادة** الحاسوب ويرفض أي شهادة أخرى — يمنع رجل في المنتصف.
+- توقيع **Ed25519** على كل أمر تحكّم قبل تنفيذه.
+- **بوابة قبول** توقف الكتابة على القرص؛ انتهاء المهلة = رفض.
+- انتهاء صلاحية الجلسة تلقائياً بعد 60 دقيقة.
+- كل الاتصالات داخل الشبكة المحلية — لا منفذ خارجي.
+
+التفاصيل الكاملة، وهيكل المشروع، والبروتوكول: انظر [القسم الإنجليزي ↑](#devicelink)
+و[`shared/protocol.md`](shared/protocol.md).
 
 </div>
