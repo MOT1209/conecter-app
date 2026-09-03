@@ -69,7 +69,7 @@ fn hostname() -> Option<String> {
 fn load_or_create_device_id() -> AppResult<String> {
     let mut path = dirs::data_local_dir()
         .ok_or_else(|| AppError::Other("no local data directory".into()))?;
-    path.push("DeviceLink");
+    path.push("Wasl");
     std::fs::create_dir_all(&path)?;
     path.push("device_id");
 

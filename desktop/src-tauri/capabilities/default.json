@@ -11,27 +11,27 @@
     "dialog:allow-save",
     {
       "identifier": "fs:allow-read-text-file",
-      "allow": [{ "path": "$DOWNLOAD/DeviceLink/**" }]
+      "allow": [{ "path": "$DOWNLOAD/Wasl/**" }]
     },
     {
       "identifier": "fs:allow-read-file",
-      "allow": [{ "path": "$DOWNLOAD/DeviceLink/**" }]
+      "allow": [{ "path": "$DOWNLOAD/Wasl/**" }]
     },
     {
       "identifier": "fs:allow-write-file",
-      "allow": [{ "path": "$DOWNLOAD/DeviceLink/**" }]
+      "allow": [{ "path": "$DOWNLOAD/Wasl/**" }]
     },
     {
       "identifier": "fs:allow-exists",
-      "allow": [{ "path": "$DOWNLOAD/DeviceLink/**" }]
+      "allow": [{ "path": "$DOWNLOAD/Wasl/**" }]
     },
     {
       "identifier": "fs:allow-mkdir",
-      "allow": [{ "path": "$DOWNLOAD/DeviceLink/**" }]
+      "allow": [{ "path": "$DOWNLOAD/Wasl/**" }]
     },
     {
       "identifier": "fs:allow-read-dir",
-      "allow": [{ "path": "$DOWNLOAD/DeviceLink" }]
+      "allow": [{ "path": "$DOWNLOAD/Wasl" }]
     }
   ]
 }

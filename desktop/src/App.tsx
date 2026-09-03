@@ -95,7 +95,7 @@ function AppInner() {
     invoke<SystemInfoResult>('start_link_server')
       .then(info => {
         setSystemInfo(info);
-        toastRef.current('خادم DeviceLink يعمل (مشفّر) · ' + info.ip, 'success');
+        toastRef.current('خادم وصل يعمل (مشفّر) · ' + info.ip, 'success');
       })
       .catch(err => {
         toastRef.current('تعذّر بدء الخادم: ' + String(err), 'error');

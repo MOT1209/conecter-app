@@ -97,7 +97,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             item { SectionHeader("النقل", Icons.Default.FolderOpen) }
             item {
                 SettingsCard {
-                    SettingRow("مجلد الحفظ", sub = "Downloads/DeviceLink") {
+                    SettingRow("مجلد الحفظ", sub = "Downloads/Wasl") {
                         IconButton(onClick = {}) { Icon(Icons.Default.ChevronRight, null) }
                     }
                     HorizontalDivider()

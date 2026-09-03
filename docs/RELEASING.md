@@ -51,9 +51,9 @@ base64 -w0 ~/.devicelink/devicelink-release.jks
 
 3. تابع تبويب **Actions**. خلال ~10–15 دقيقة يظهر الإصدار على
    [صفحة Releases](../../releases) ومعه:
-   - `DeviceLink-0.2.1.apk`
-   - `DeviceLink-0.2.1_x64_en-US.msi`
-   - `DeviceLink-0.2.1_x64-setup.exe`
+   - `Wasl-0.2.1.apk`
+   - `Wasl-0.2.1_x64_en-US.msi`
+   - `Wasl-0.2.1_x64-setup.exe`
 
    وسم يحوي `-` (مثل `v0.2.1-rc1`) يُنشر كـ **pre-release**.
 

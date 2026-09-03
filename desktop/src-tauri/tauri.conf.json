@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "DeviceLink",
+  "productName": "Wasl",
   "version": "0.2.0",
-  "identifier": "com.devicelink.app",
+  "identifier": "com.wasl.app",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "DeviceLink",
+        "title": "وصل",
         "width": 960,
         "height": 640,
         "minWidth": 800,

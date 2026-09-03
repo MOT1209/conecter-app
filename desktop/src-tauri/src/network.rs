@@ -193,7 +193,7 @@ pub fn get_connected_android_devices() -> Vec<AndroidDevice> {
 
 pub fn init_db() -> AppResult<()> {
     let mut db_path = dirs::data_local_dir().unwrap_or_else(std::env::temp_dir);
-    db_path.push("DeviceLink");
+    db_path.push("Wasl");
     std::fs::create_dir_all(&db_path)?;
     db_path.push("devicelink_desktop.db");
 
@@ -892,7 +892,7 @@ async fn handle_tcp_transfer(mut socket: TlsServerStream) {
 
     // ── Step 4: open the output file inside the sandboxed download folder ─────
     let mut downloads_dir = dirs::download_dir().unwrap_or_else(std::env::temp_dir);
-    downloads_dir.push("DeviceLink");
+    downloads_dir.push("Wasl");
     if let Err(e) = std::fs::create_dir_all(&downloads_dir) {
         eprintln!("[TCP] cannot create downloads dir: {e}");
         return;

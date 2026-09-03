@@ -1,4 +1,4 @@
-# خطة إصلاح واجهة DeviceLink
+# خطة إصلاح واجهة وصل
 
 مرجع البنود: `docs/ui-ux-review.html`. الحالة: ⬜ لم يبدأ · 🔄 جارٍ · ✅ منجز · ⏭️ يحتاج تحقق على جهاز/بيئة الفريق.
 
@@ -8,7 +8,7 @@
 
 | # | البند | ملفات | الحالة |
 |---|-------|-------|--------|
-| 1.1 | `index.html`: `lang="ar" dir="rtl"`، عنوان DeviceLink، وصف، خلفية أولية | `desktop/index.html` | ✅ |
+| 1.1 | `index.html`: `lang="ar" dir="rtl"`، عنوان وصل، وصف، خلفية أولية | `desktop/index.html` | ✅ |
 | 1.2 | خطوط offline (IBM Plex Sans Arabic + Inter + IBM Plex Mono) عبر `@fontsource`، حذف `@import` من Google | `desktop/package.json` · `src/main.tsx` · `src/index.css` · `src/tokens.css` | ✅ |
 | 1.3 | تحديث CSP لإسقاط نطاقات Google، وعنوان نافذة Tauri | `desktop/src-tauri/tauri.conf.json` | ✅ |
 | 1.4 | استبدال الخصائص الفيزيائية بمنطقية (`*-inline-start` …) + عكس الشيفرون | `src/App.css` · `src/index.css` · `src/screens/HistoryScreen.tsx` · `src/components/DeviceCard.tsx` | ✅ |

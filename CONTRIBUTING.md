@@ -1,4 +1,4 @@
-# Contributing to DeviceLink
+# Contributing to Wasl
 
 ## Development setup
 
@@ -45,13 +45,17 @@ signed Android APK and Windows installers and publishes a GitHub Release. See
 ## Roadmap — before 1.0
 
 - [ ] Change the Android application id from `com.example.devicelink` to an owned
-      namespace (desktop already uses `com.devicelink.app`).
+      namespace (desktop already uses `com.wasl.app`), and with it rename the
+      Kotlin package plus the leftover `DeviceLink*` internal identifiers
+      (`DeviceLinkClient`, `DeviceLinkTheme`, the `_devicelink._tcp` mDNS service
+      type, the `devicelink*.db` / `devicelink_pairings` storage keys). These are
+      wire/storage identifiers, so desktop and Android must change together.
 - [ ] Finish RTL support and bundle an Arabic font on Android (done on desktop).
 - [ ] Generate the design tokens from one source (`design/tokens.json`) so
       `desktop/src/tokens.css` and `android/.../theme/Color.kt` can't drift.
-- [ ] Apply the DeviceLink teal mark to the Android launcher icon (currently the
+- [ ] Apply the Wasl teal mark to the Android launcher icon (currently the
       Android Studio template robot).
-- [ ] Rename the repository `conecter-app` → `devicelink`.
+- [ ] Rename the repository `conecter-app` → `wasl`.
 - [ ] Sign the Windows installers (Authenticode) to drop the SmartScreen warning.
 
 ## Notes

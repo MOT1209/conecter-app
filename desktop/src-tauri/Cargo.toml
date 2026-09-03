@@ -1,7 +1,7 @@
 [package]
 name = "desktop"
 version = "0.2.0"
-description = "DeviceLink — secure file transfer between phone and PC"
+description = "Wasl — secure file transfer between phone and PC"
 authors = ["you"]
 edition = "2021"
 

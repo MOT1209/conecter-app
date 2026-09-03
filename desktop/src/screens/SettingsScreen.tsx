@@ -49,7 +49,7 @@ function Section({ title, icon, children }: { title: string; icon: React.ReactNo
 function usePref(key: string, fallback: boolean) {
   const [value, setValue] = useState(() => {
     try {
-      const stored = localStorage.getItem(`devicelink.${key}`);
+      const stored = localStorage.getItem(`wasl.${key}`);
       return stored === null ? fallback : stored === 'true';
     } catch {
       return fallback;
@@ -58,7 +58,7 @@ function usePref(key: string, fallback: boolean) {
 
   const update = (v: boolean) => {
     setValue(v);
-    try { localStorage.setItem(`devicelink.${key}`, String(v)); } catch { /* private mode */ }
+    try { localStorage.setItem(`wasl.${key}`, String(v)); } catch { /* private mode */ }
   };
 
   return [value, update] as const;
@@ -160,7 +160,7 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
       <Section title="النقل" icon={<FolderOpen size={16} />}>
         <SettingRow label="مجلد الحفظ الافتراضي">
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <span className="text-secondary" style={{ font: 'var(--type-body-sm)' }}>Downloads/DeviceLink</span>
+            <span className="text-secondary" style={{ font: 'var(--type-body-sm)' }}>Downloads/Wasl</span>
             <button className="btn btn-sm btn-secondary"><FolderOpen size={14} /></button>
           </div>
         </SettingRow>

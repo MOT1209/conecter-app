@@ -60,7 +60,7 @@ fun SplashScreen(onFinished: () -> Unit) {
             }
 
             Text(
-                text = "DeviceLink",
+                text = "وصل",
                 style = MaterialTheme.typography.headlineLarge,
                 color = MaterialTheme.colorScheme.onBackground,
                 fontWeight = FontWeight.Bold

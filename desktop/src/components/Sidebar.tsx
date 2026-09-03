@@ -22,7 +22,7 @@ export function Sidebar({ currentPage, onNavigate, connectedDevices, onAddDevice
       {/* Logo */}
       <div className="sidebar__logo">
         <div className="sidebar__logo-icon"><Link size={20} /></div>
-        <span className="sidebar__logo-text">DeviceLink</span>
+        <span className="sidebar__logo-text">وصل</span>
       </div>
 
       <div className="divider" style={{ margin: '0 0 8px' }} />

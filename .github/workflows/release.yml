@@ -108,12 +108,12 @@ jobs:
       - name: Stage renamed artifact
         run: |
           mkdir -p dist
-          cp android/app/build/outputs/apk/release/app-release.apk "dist/DeviceLink-${VERSION}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "dist/Wasl-${VERSION}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: dist/DeviceLink-*.apk
+          path: dist/Wasl-*.apk
           if-no-files-found: error
 
       - name: Wipe signing material from disk
@@ -165,8 +165,8 @@ jobs:
         run: |
           mkdir -p dist
           B="desktop/src-tauri/target/${{ matrix.rust-target }}/release/bundle"
-          cp "$(ls "$B"/msi/*.msi  | head -n1)" "dist/DeviceLink-${VERSION}_x64_en-US.msi"
-          cp "$(ls "$B"/nsis/*.exe | head -n1)" "dist/DeviceLink-${VERSION}_x64-setup.exe"
+          cp "$(ls "$B"/msi/*.msi  | head -n1)" "dist/Wasl-${VERSION}_x64_en-US.msi"
+          cp "$(ls "$B"/nsis/*.exe | head -n1)" "dist/Wasl-${VERSION}_x64-setup.exe"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -205,11 +205,11 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.meta.outputs.tag }}
-          name: DeviceLink ${{ needs.meta.outputs.version }}
+          name: Wasl ${{ needs.meta.outputs.version }}
           generate_release_notes: true
           prerelease: ${{ needs.meta.outputs.prerelease == 'true' }}
           fail_on_unmatched_files: true
           files: |
-            artifacts/DeviceLink-*.apk
-            artifacts/DeviceLink-*.msi
-            artifacts/DeviceLink-*-setup.exe
+            artifacts/Wasl-*.apk
+            artifacts/Wasl-*.msi
+            artifacts/Wasl-*-setup.exe

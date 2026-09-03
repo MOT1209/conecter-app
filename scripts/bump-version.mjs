@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Bump the version across every place DeviceLink records it.
+// Bump the version across every place Wasl records it.
 //   node scripts/bump-version.mjs 0.2.1
 //
 // Touches:

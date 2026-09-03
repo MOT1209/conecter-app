@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src=".github/assets/logo.png" width="84" alt="DeviceLink">
+<img src=".github/assets/logo.png" width="84" alt="Wasl">
 
-# DeviceLink
+# Wasl
 
 Secure file transfer between your phone and PC — over your local network.
 No cloud, no account, no internet.
@@ -67,8 +67,8 @@ From the [**releases page**](https://github.com/MOT1209/conecter-app/releases/la
 
 | Platform | File | Note |
 |---|---|---|
-| Android | `DeviceLink-<version>.apk` | Enable "Install unknown apps" for your browser / file manager |
-| Windows | `DeviceLink-<version>_x64-setup.exe` or `…_x64_en-US.msi` | Not Authenticode-signed → SmartScreen: **More info → Run anyway** |
+| Android | `Wasl-<version>.apk` | Enable "Install unknown apps" for your browser / file manager |
+| Windows | `Wasl-<version>_x64-setup.exe` or `…_x64_en-US.msi` | Not Authenticode-signed → SmartScreen: **More info → Run anyway** |
 
 Updating means downloading the newer build — there is no in-app auto-update.
 
@@ -188,7 +188,7 @@ Release. Details and required secrets: [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ## License
 
-[MIT](LICENSE) © 2026 DeviceLink contributors
+[MIT](LICENSE) © 2026 Wasl contributors
 
 ---
 
@@ -196,11 +196,11 @@ Release. Details and required secrets: [`docs/RELEASING.md`](docs/RELEASING.md).
 
 <div dir="rtl">
 
-## DeviceLink — بالعربية
+## وصل — بالعربية
 
 **نقل ملفات آمن بين هاتفك وحاسوبك عبر شبكتك المحلية. بلا سحابة، بلا حساب، بلا إنترنت.**
 
-[الإنجليزية ↑](#devicelink)
+[الإنجليزية ↑](#wasl)
 
 ### المميزات
 
@@ -219,8 +219,8 @@ Release. Details and required secrets: [`docs/RELEASING.md`](docs/RELEASING.md).
 
 | المنصّة | الملف | ملاحظة |
 |---|---|---|
-| Android | `DeviceLink-<الإصدار>.apk` | فعّل «تثبيت تطبيقات غير معروفة» |
-| Windows | `DeviceLink-<الإصدار>_x64-setup.exe` أو `…_x64_en-US.msi` | غير موقّع Authenticode → SmartScreen: «مزيد من المعلومات ← تشغيل على أي حال» |
+| Android | `Wasl-<الإصدار>.apk` | فعّل «تثبيت تطبيقات غير معروفة» |
+| Windows | `Wasl-<الإصدار>_x64-setup.exe` أو `…_x64_en-US.msi` | غير موقّع Authenticode → SmartScreen: «مزيد من المعلومات ← تشغيل على أي حال» |
 
 التحديث = تنزيل النسخة الأحدث؛ لا تحديث ذاتي داخل التطبيق.
 
@@ -248,7 +248,7 @@ cd android && .\gradlew.bat installDebug
 - انتهاء صلاحية الجلسة تلقائياً بعد 60 دقيقة.
 - كل الاتصالات داخل الشبكة المحلية — لا منفذ خارجي.
 
-التفاصيل الكاملة، وهيكل المشروع، والبروتوكول: انظر [القسم الإنجليزي ↑](#devicelink)
+التفاصيل الكاملة، وهيكل المشروع، والبروتوكول: انظر [القسم الإنجليزي ↑](#wasl)
 و[`shared/protocol.md`](shared/protocol.md).
 
 </div>

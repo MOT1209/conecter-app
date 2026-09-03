@@ -1,4 +1,4 @@
-# DeviceLink Protocol v2
+# Wasl Protocol v2
 
 Version 2 replaces the plaintext v1 protocol. Both channels are TLS, every
 control message is authenticated, and no file is ever written without the
@@ -130,8 +130,8 @@ The stream ends when the connection closes.
 
 ## 5. Storage and progress
 
-Received files land in `Downloads/DeviceLink` (desktop) or the app-private
-`DeviceLink` folder (phone). Filenames are stripped of path separators and the
+Received files land in `Downloads/Wasl` (desktop) or the app-private
+`Wasl` folder (phone). Filenames are stripped of path separators and the
 resolved path is verified to stay inside that directory.
 
 Progress is persisted at most every 500 ms, or on a 10% jump. Writing once per
@@ -142,7 +142,7 @@ the UI updates from memory and is unaffected.
 
 | Material                 | Desktop                                    | Phone                          |
 |--------------------------|--------------------------------------------|--------------------------------|
-| TLS certificate + key    | `%LOCALAPPDATA%\DeviceLink\security\`      | PKCS#12 in app-private storage |
+| TLS certificate + key    | `%LOCALAPPDATA%\Wasl\security\`      | PKCS#12 in app-private storage |
 | Ed25519 identity         | `identity.pk8`, same folder                | raw seed in app-private storage|
 | Paired peers             | in-memory device registry                  | `SharedPreferences`            |
 

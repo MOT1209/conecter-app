@@ -230,7 +230,7 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh, onControl
           <div className="card qr-card">
             <div className="section-title">ربط جهاز جديد</div>
             <p className="text-secondary" style={{ font: 'var(--type-body-sm)', marginBottom: 12 }}>
-              امسح هذا الرمز بتطبيق DeviceLink على هاتفك
+              امسح هذا الرمز بتطبيق وصل على هاتفك
             </p>
             <div className="qr-wrapper">
               {qrDataUrl

@@ -239,7 +239,7 @@ fun HomeScreen(
                             modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.primaryContainer),
                             contentAlignment = Alignment.Center
                         ) { Text("⇄", style = MaterialTheme.typography.bodyMedium) }
-                        Text("DeviceLink", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        Text("وصل", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                     }
                 },
                 actions = {

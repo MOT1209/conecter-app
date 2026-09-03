@@ -1,4 +1,4 @@
-# DeviceLink — UI/UX Design Specification
+# وصل (Wasl) — UI/UX Design Specification
 ## Phase 2: Complete Design System & Screen Map
 
 > **Version:** 1.0  

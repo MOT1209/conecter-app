@@ -90,7 +90,7 @@ class TcpReceiver(
             Log.d(TAG, "Receiving approved file for transfer_id=$transferId")
 
             // ── Prepare output file ───────────────────────────────────────────
-            val downloadsDir = File(context.getExternalFilesDir(null), "DeviceLink").also { it.mkdirs() }
+            val downloadsDir = File(context.getExternalFilesDir(null), "Wasl").also { it.mkdirs() }
             val originalName = pendingTransferNames.remove(transferId) ?: approvedName
             val tempFile = File(downloadsDir, "incoming_$transferId.tmp")
             val fos = FileOutputStream(tempFile)

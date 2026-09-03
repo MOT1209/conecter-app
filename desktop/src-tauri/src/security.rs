@@ -22,7 +22,7 @@ use crate::error::{AppError, AppResult};
 fn security_dir() -> AppResult<PathBuf> {
     let mut dir = dirs::data_local_dir()
         .ok_or_else(|| AppError::Security("no local data directory available".into()))?;
-    dir.push("DeviceLink");
+    dir.push("Wasl");
     dir.push("security");
     fs::create_dir_all(&dir)?;
     Ok(dir)
