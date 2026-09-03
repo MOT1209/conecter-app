@@ -55,8 +55,8 @@
   --space-16: 64px;
 
   /* ── Typography ── */
-  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
-  --font-mono: 'DM Mono', 'JetBrains Mono', 'Fira Code', monospace;
+  --font-sans: 'IBM Plex Sans Arabic', 'Inter', 'Segoe UI', Tahoma, system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', 'DM Mono', ui-monospace, 'JetBrains Mono', monospace;
 
   --type-display: 500 28px/1.2 var(--font-mono);
   --type-h1:      700 22px/1.30 var(--font-sans);

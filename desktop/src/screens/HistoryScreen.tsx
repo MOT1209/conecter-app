@@ -53,10 +53,10 @@ export function HistoryScreen({ transfers, onClear }: Props) {
       {/* Filters */}
       <div className="history-filters">
         <div style={{ position: 'relative', flex: 1 }}>
-          <Search size={16} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--color-text-secondary)' }} />
+          <Search size={16} style={{ position: 'absolute', insetInlineStart: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--color-text-secondary)' }} />
           <input
             className="input"
-            style={{ paddingLeft: 36 }}
+            style={{ paddingInlineStart: 36 }}
             placeholder="بحث في الملفات..."
             value={search}
             onChange={e => setSearch(e.target.value)}
