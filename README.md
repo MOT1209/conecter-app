@@ -1,103 +1,84 @@
-# DeviceLink
+<div align="center">
 
-ربط هاتفك بجهازك بضغطة واحدة — نقل ملفات، مزامنة حافظة، ومشاركة روابط بسرعة فائقة عبر الشبكة المحلية، بدون سحابة ولا خوادم خارجية.
+# 🔗 DeviceLink
+
+**اربط هاتفك بحاسوبك عبر شبكتك المحلية — نقل ملفات، مزامنة حافظة، ومشاركة روابط.
+بلا سحابة، بلا خوادم، بلا إنترنت.**
+
+<br>
+
+![Platform](https://img.shields.io/badge/platform-Android%20%2B%20Windows-2DD4BF?style=flat-square)
+![Desktop](https://img.shields.io/badge/desktop-Tauri%202%20·%20Rust%20·%20React%2019-131D30?style=flat-square)
+![Mobile](https://img.shields.io/badge/mobile-Kotlin%20·%20Compose%20·%20Material%203-131D30?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.2.0-2DD4BF?style=flat-square)
+![Transport](https://img.shields.io/badge/transport-LAN%20only-16A34A?style=flat-square)
+
+</div>
 
 ---
 
-## المميزات
+<div dir="rtl">
 
-| الميزة | الوصف |
-|--------|-------|
-| 📁 نقل الملفات | TCP مباشر — بدون رفع، بدون انتظار، بدون حدود |
-| 📋 مزامنة الحافظة | نسخ نص على الهاتف → يظهر فوراً على الكمبيوتر |
-| 🔗 مشاركة الروابط | URL من المتصفح إلى الجهاز الآخر بنقرة |
-| 📡 اكتشاف تلقائي | mDNS يجد الأجهزة بلا إدخال IP يدوي |
-| 🔐 اقتران بـ QR | Ed25519 key pairs — مرة واحدة ثم موثوق |
-| ⚡ بدون إنترنت | Wi-Fi محلي فقط — لا سحابة، لا privacy concerns |
+## لماذا DeviceLink؟
+
+| | |
+|---|---|
+| 📁 **نقل الملفات** | تدفّق TCP مباشر عبر الشبكة — بلا رفع، بلا حدود حجم، بلا انتظار |
+| 📋 **مزامنة الحافظة** | انسخ نصاً على جهاز، يظهر فوراً على الآخر |
+| 🔗 **مشاركة الروابط** | افتح رابطاً من متصفح جهاز على الجهاز الآخر بنقرة |
+| 📡 **اكتشاف تلقائي** | mDNS يجد الأجهزة على الشبكة — بلا إدخال IP يدوي |
+| 🔐 **اقتران مرة واحدة** | مسح QR + تثبيت بصمة الشهادة، ثم الجهاز موثوق |
+| 🛡️ **موافقة صريحة** | لا يُكتب أي ملف وارد إلى القرص قبل قبولك له |
 
 ---
 
-## هيكل المشروع
+## الأمان — الإصدار 0.2.0
 
-```
-conecter-app/
-├── android/                    # Kotlin + Jetpack Compose
-│   └── app/src/main/java/
-│       └── com.example.devicelink/
-│           ├── network/        # DeviceLinkClient · TcpReceiver
-│           ├── theme/          # Color · Theme · Typography
-│           └── ui/             # 9 Screens (Compose)
-│
-├── desktop/                    # Tauri v2 + React + TypeScript
-│   ├── src/
-│   │   ├── screens/            # Dashboard · History · Settings
-│   │   ├── components/         # DeviceCard · TransferCard · Toast
-│   │   ├── tokens.css          # Design System tokens
-│   │   └── App.css             # Component styles
-│   └── src-tauri/src/
-│       ├── network.rs          # WebSocket + TCP server
-│       ├── connection_manager.rs
-│       ├── clipboard_sync.rs
-│       └── transfer_optimizer.rs
-│
-├── shared/
-│   └── protocol.md             # JSON message spec
-└── docs/                       # Architecture diagrams
-```
+| الطبقة | التفاصيل |
+|---|---|
+| التشفير | **TLS** على قناتي التحكم (`:50321`) والبيانات (`:50322`) |
+| ربط الثقة | الهاتف يثبّت **بصمة شهادة** الحاسوب ويرفض أي شهادة أخرى — يمنع رجل في المنتصف على نفس الـ Wi-Fi |
+| مصادقة الأوامر | توقيع **Ed25519** على كل أمر قبل تنفيذه |
+| بوابة القبول | حوار موافقة يوقف الكتابة على القرص؛ انتهاء المهلة = رفض |
+| مدة الجلسة | انتهاء صلاحية تلقائي بعد 60 دقيقة |
+| حماية المسار | `canonicalPath` في `TcpReceiver` يمنع Path Traversal |
+| النطاق | كل الاتصالات تبقى داخل الشبكة المحلية — لا منفذ خارجي |
 
 ---
 
 ## التقنيات
 
-**Android:** Kotlin · Jetpack Compose · Material 3 · Ktor · Coroutines · StateFlow · CameraX · mDNS
+**سطح المكتب** &nbsp;·&nbsp; Tauri 2 · Rust · React 19 · TypeScript · Vite · `tokio-tungstenite` · `mdns-sd`
 
-**Desktop:** Tauri v2 · Rust · React 18 · TypeScript · Vite · tokio-tungstenite · mdns-sd
-
----
-
-## بروتوكول الاتصال
-
-```
-QR Scan (Ed25519)  →  mDNS Discovery  →  WebSocket :50321  →  TCP Stream :50322
-```
-
-رسالة `TRANSFER_REQUEST` عبر WebSocket:
-```json
-{
-  "type":        "TRANSFER_REQUEST",
-  "transfer_id": "550e8400-e29b-41d4...",
-  "file_name":   "design-system.pdf",
-  "file_size":   4200000,
-  "tcp_port":    50322
-}
-```
+**Android** &nbsp;·&nbsp; Kotlin · Jetpack Compose · Material 3 · Coroutines · StateFlow · CameraX · NSD/mDNS
 
 ---
 
-## المتطلبات
+## البدء السريع
 
-| البرنامج | الإصدار | التحقق |
-|---------|---------|-------|
-| Node.js | v18+ | `node --version` |
+### 1 · المتطلبات
+
+| الأداة | الإصدار | التحقق |
+|---|---|---|
+| Node.js | 18+ | `node --version` |
 | Rust + Cargo | 1.70+ | `rustc --version` |
-| Android Studio | Iguana+ | — |
 | Microsoft C++ Build Tools | — | مطلوب لـ Tauri على Windows |
+| Android Studio | Iguana+ | لبناء تطبيق الهاتف |
 
----
-
-## التثبيت والتشغيل
-
-### 1. تثبيت المتطلبات (Windows)
+<details>
+<summary>تثبيت المتطلبات على Windows بأمر واحد</summary>
 
 ```powershell
 winget install OpenJS.NodeJS.LTS
 winget install Rustlang.Rustup
-winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+winget install Microsoft.VisualStudio.2022.BuildTools `
+  --override "--quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 ```
 
-أغلق Terminal وأعد فتحه بعد الانتهاء.
+أغلق الطرفية وأعد فتحها بعد الانتهاء.
+</details>
 
-### 2. تشغيل Desktop
+### 2 · تشغيل سطح المكتب
 
 ```powershell
 cd desktop
@@ -105,31 +86,86 @@ npm install
 npm run tauri dev
 ```
 
-### 3. تشغيل Android
+### 3 · تشغيل Android
 
 ```powershell
 cd android
-.\gradlew.bat installDebug    # Windows
-./gradlew installDebug        # Mac/Linux
+.\gradlew.bat installDebug
 ```
 
-أو افتح مجلد `android/` في Android Studio واضغط ▶
+أو افتح مجلد `android/` في Android Studio واضغط **▶**.
 
-> **مهم:** الهاتف والكمبيوتر يجب أن يكونا على **نفس شبكة Wi-Fi** — امسح QR Code من شاشة الربط في التطبيق.
+> **الشرط الوحيد:** الجهازان على نفس شبكة Wi-Fi. امسح QR من شاشة الربط في التطبيق.
 
 ---
 
-## الأمان
+## كيف يعمل الاتصال
 
-- لا secrets داخل Git
-- لا Hardcoded IPs
-- لا بيانات حساسة عبر اتصال غير محمي
-- Path traversal guard عبر `canonicalPath` في TcpReceiver
-- كل الاتصالات تبقى داخل الشبكة المحلية
+```
+مسح QR  →  اكتشاف mDNS  →  مصافحة TLS + تثبيت البصمة  →  قناة تحكم :50321  →  تدفّق بيانات :50322
+```
+
+رسالة `TRANSFER_REQUEST` عبر قناة التحكم:
+
+```json
+{
+  "type":        "TRANSFER_REQUEST",
+  "transfer_id": "550e8400-e29b-41d4-…",
+  "file_name":   "design-system.pdf",
+  "file_size":   4200000,
+  "tcp_port":    50322
+}
+```
+
+المواصفة الكاملة: [`shared/protocol.md`](shared/protocol.md)
+
+---
+
+## هيكل المشروع
+
+```
+conecter-app/
+├─ android/                         Kotlin + Jetpack Compose
+│  └─ app/src/main/java/com/example/devicelink/
+│     ├─ network/                   DeviceLinkClient · TcpReceiver · SecureChannel
+│     ├─ theme/                     Color · Theme · Type
+│     └─ ui/                        splash · onboarding · home · discovery ·
+│                                   pairing · transfer · history · settings
+│
+├─ desktop/                         Tauri 2 + React + TypeScript
+│  ├─ src/
+│  │  ├─ screens/                   Dashboard · History · Settings
+│  │  ├─ components/                DeviceCard · TransferCard · Toast · …
+│  │  ├─ lib/format.ts              مُنسّقات العرض المشتركة
+│  │  └─ tokens.css                 رموز نظام التصميم
+│  └─ src-tauri/src/
+│     ├─ network.rs                 خادم TLS للتحكم + البيانات
+│     ├─ connection_manager.rs      الأجهزة الموثوقة والمحظورة
+│     ├─ clipboard_sync.rs
+│     └─ transfer_optimizer.rs
+│
+├─ shared/protocol.md               مواصفة رسائل JSON
+└─ docs/                            مواصفة التصميم · مراجعة UI/UX · خطة الإصلاح
+```
 
 ---
 
 ## التوثيق
 
-- [بروتوكول الاتصال](shared/protocol.md)
-- [المعمارية التفصيلية](docs/)
+| المستند | الوصف |
+|---|---|
+| [`shared/protocol.md`](shared/protocol.md) | بروتوكول الاتصال |
+| [`docs/UI-UX-Design-Spec.md`](docs/UI-UX-Design-Spec.md) | نظام التصميم وخريطة الشاشات |
+| [`docs/ui-ux-review.html`](docs/ui-ux-review.html) | مراجعة واجهة الاستخدام |
+| [`docs/ui-ux-fix-plan.md`](docs/ui-ux-fix-plan.md) | خطة الإصلاح وسجل التنفيذ |
+
+---
+
+## قبل الإصدار
+
+- [ ] تغيير معرّف حزمة Android من `com.example.devicelink` إلى نطاق مملوك
+- [ ] استكمال دعم RTL والخط العربي على Android
+- [ ] توليد رموز التصميم من مصدر واحد (`design/tokens.json`)
+- [ ] إضافة ملف `LICENSE`
+
+</div>
