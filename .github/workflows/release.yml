@@ -103,7 +103,9 @@ jobs:
 
       - name: Build signed release APK
         working-directory: android
-        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace
 
       - name: Verify the APK is signed
         run: |
