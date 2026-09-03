@@ -1,0 +1,215 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "الوسم/الإصدار للبناء (مثل v0.2.0 أو 0.2.0). يُنشأ إن لم يوجد."
+        required: true
+        type: string
+      prerelease:
+        description: "وسم الإصدار كـ pre-release"
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: release-${{ github.ref_name }}-${{ github.event.inputs.tag }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - id: v
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            RAW="${{ github.event.inputs.tag }}"
+            PRE="${{ github.event.inputs.prerelease }}"
+          else
+            RAW="${{ github.ref_name }}"
+            PRE="false"
+          fi
+          VERSION="${RAW#v}"
+          TAG="v${VERSION}"
+          # A tag containing "-" (e.g. v0.2.0-rc1) is always a pre-release.
+          case "$VERSION" in *-*) PRE="true";; esac
+          echo "tag=$TAG"         >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRE"  >> "$GITHUB_OUTPUT"
+
+  # ── Android APK ─────────────────────────────────────────────────────────────
+  android:
+    needs: meta
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Drop machine-specific org.gradle.java.home
+        run: sed -i '/org\.gradle\.java\.home/d' android/gradle.properties
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install SDK platform / build-tools 36
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+
+      - name: Decode keystore and write keystore.properties
+        env:
+          ANDROID_KEYSTORE_BASE64:   ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS:         ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD:      ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is not set — refusing to publish an unsigned APK."
+            exit 1
+          fi
+          # Gradle resolves storeFile with file(...) relative to the :app module dir,
+          # so the keystore must live in android/app/.
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+          cat > android/keystore.properties <<EOF
+          storeFile=release.keystore
+          storePassword=${ANDROID_KEYSTORE_PASSWORD}
+          keyAlias=${ANDROID_KEY_ALIAS}
+          keyPassword=${ANDROID_KEY_PASSWORD}
+          EOF
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build signed release APK
+        working-directory: android
+        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Verify the APK is signed
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          test -f "$APK"
+          "$ANDROID_HOME"/build-tools/36.0.0/apksigner verify --print-certs "$APK"
+
+      - name: Stage renamed artifact
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/app-release.apk "dist/DeviceLink-${VERSION}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: dist/DeviceLink-*.apk
+          if-no-files-found: error
+
+      - name: Wipe signing material from disk
+        if: always()
+        run: rm -f android/keystore.properties android/app/release.keystore
+
+  # ── Desktop installers (single-row matrix; add macOS/Linux later) ──────────
+  desktop:
+    needs: meta
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rust-target: x86_64-pc-windows-msvc
+          # - { os: macos-latest, rust-target: aarch64-apple-darwin }
+          # - { os: ubuntu-22.04, rust-target: x86_64-unknown-linux-gnu }
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-target }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+
+      - name: Install frontend dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build Tauri bundles
+        working-directory: desktop
+        run: npx tauri build --target ${{ matrix.rust-target }}
+
+      - name: Stage renamed installers (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist
+          B="desktop/src-tauri/target/${{ matrix.rust-target }}/release/bundle"
+          cp "$(ls "$B"/msi/*.msi  | head -n1)" "dist/DeviceLink-${VERSION}_x64_en-US.msi"
+          cp "$(ls "$B"/nsis/*.exe | head -n1)" "dist/DeviceLink-${VERSION}_x64-setup.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.os }}
+          path: dist/*
+          if-no-files-found: error
+
+  # ── Publish the GitHub Release ────────────────────────────────────────────
+  release:
+    needs: [meta, android, desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Create the tag on manual runs
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          if ! git rev-parse -q --verify "refs/tags/$TAG"; then
+            git tag "$TAG"
+            git push origin "$TAG"
+          fi
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - run: find artifacts -type f -print
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.meta.outputs.tag }}
+          name: DeviceLink ${{ needs.meta.outputs.version }}
+          generate_release_notes: true
+          prerelease: ${{ needs.meta.outputs.prerelease == 'true' }}
+          fail_on_unmatched_files: true
+          files: |
+            artifacts/DeviceLink-*.apk
+            artifacts/DeviceLink-*.msi
+            artifacts/DeviceLink-*-setup.exe

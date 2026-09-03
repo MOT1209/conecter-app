@@ -13,11 +13,28 @@
 ![Version](https://img.shields.io/badge/version-0.2.0-2DD4BF?style=flat-square)
 ![Transport](https://img.shields.io/badge/transport-LAN%20only-16A34A?style=flat-square)
 
+<br>
+
+### [⬇️ تنزيل أحدث نسخة](../../releases/latest)
+
 </div>
 
 ---
 
 <div dir="rtl">
+
+## ⬇️ التنزيل
+
+من [**صفحة الإصدارات**](../../releases/latest):
+
+| المنصّة | الملف | ملاحظة |
+|---|---|---|
+| Android | `DeviceLink-<الإصدار>.apk` | فعّل «تثبيت تطبيقات غير معروفة» للمصدر |
+| Windows | `DeviceLink-<الإصدار>_x64-setup.exe` أو `…_x64_en-US.msi` | غير موقّع Authenticode → SmartScreen: «مزيد من المعلومات ← تشغيل على أي حال» |
+
+التحديث = تنزيل النسخة الأحدث (لا تحديث ذاتي داخل التطبيق).
+
+---
 
 ## لماذا DeviceLink؟
 
@@ -158,6 +175,14 @@ conecter-app/
 | [`docs/UI-UX-Design-Spec.md`](docs/UI-UX-Design-Spec.md) | نظام التصميم وخريطة الشاشات |
 | [`docs/ui-ux-review.html`](docs/ui-ux-review.html) | مراجعة واجهة الاستخدام |
 | [`docs/ui-ux-fix-plan.md`](docs/ui-ux-fix-plan.md) | خطة الإصلاح وسجل التنفيذ |
+| [`docs/RELEASING.md`](docs/RELEASING.md) | كيفية قصّ إصدار جديد (وسم `v*` → بناء ونشر تلقائي) |
+
+---
+
+## إصدار نسخة جديدة
+
+ادفع وسماً `vX.Y.Z` فيبني [الوركفلو](.github/workflows/release.yml) APK ومثبّتات
+Windows وينشرها في Release تلقائياً. التفاصيل والأسرار المطلوبة: [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ---
 
