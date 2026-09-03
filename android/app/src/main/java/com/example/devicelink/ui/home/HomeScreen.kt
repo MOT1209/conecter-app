@@ -343,7 +343,7 @@ fun HomeScreen(
                     }
                 }
             } else {
-                items(discoveredDevices) { DeviceCard(it) { onConnectDevice(it) } }
+                items(discoveredDevices, key = { it.id }) { DeviceCard(it) { onConnectDevice(it) } }
             }
 
             /* History */
@@ -362,7 +362,11 @@ fun HomeScreen(
                     }
                 }
             } else {
-                items(history.takeLast(5).reversed()) { HistoryRow(it) }
+                val recent = history.takeLast(5).asReversed()
+                items(
+                    count = recent.size,
+                    key = { i -> (recent[i]["transfer_id"] as? String) ?: (recent[i]["file_name"] as? String) ?: i },
+                ) { i -> HistoryRow(recent[i]) }
             }
         }
     }

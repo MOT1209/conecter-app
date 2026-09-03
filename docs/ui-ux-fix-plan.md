@@ -40,7 +40,7 @@
 | 4.1 | استخراج كل السلاسل إلى `strings.xml` + `values-en` | `res/values/strings.xml` · `res/values-en/strings.xml` · `ui/**` | ⏭️ |
 | 4.2 | منصّة/حالة الجهاز الحقيقية بدل «Windows»/`online=true` | `ui/home/HomeScreen.kt` | ⏭️ |
 | 4.3 | `TransferRecord` مُنمذج + `HomeUiState` sealed من الـ VM | `ui/main/*` · `ui/home/HomeScreen.kt` | ⏭️ |
-| 4.4 | `key=` لكل `items()` + نقل الاشتقاق خارج جسم الـ composable | `ui/home/HomeScreen.kt` | ⏭️ |
+| 4.4 | `key=` لكل `items()` + نقل الاشتقاق خارج جسم الـ composable | `ui/home/HomeScreen.kt` | ✅ |
 | 4.5 | تمرير الألوان عبر `MaterialTheme.colorScheme` بدل ثوابت light | `theme/*` · `ui/home/HomeScreen.kt` | ⏭️ |
 | 4.6 | `Icons.AutoMirrored` + `contentDescription` ذو معنى | `ui/**` | ⏭️ |
 | 4.7 | 3 حالات اتصال + حالة «لا أجهزة» مع إعادة بحث | `ui/home/HomeScreen.kt` · VM | ⏭️ |
@@ -53,7 +53,7 @@
 | # | البند | ملفات | الحالة |
 |---|-------|-------|--------|
 | 5.1 | `design/tokens.json` + سكربت توليد `tokens.css` و`Color.kt`/`Type.kt` | جديد | ⬜ |
-| 5.2 | تحويل §12/§13 في الوثيقة إلى جدول حالة (منفّذ/جزئي/مخطط) | `docs/UI-UX-Design-Spec.md` | ⬜ |
+| 5.2 | تحويل §12/§13 في الوثيقة إلى جدول حالة (منفّذ/جزئي/مخطط) | `docs/UI-UX-Design-Spec.md` | ✅ |
 | 5.3 | ملاحظة إعادة تسمية حزمة Android من `com.example` + مجلد `conecter` | README / issue | ⬜ |
 | 5.4 | `@Preview` (فاتح/داكن/RTL) + لقطات Playwright | جديد | ⬜ |
 
@@ -77,3 +77,9 @@ RTL (`dir=rtl` + خصائص منطقية + عكس الشيفرون)، خطوط �
 - **3.4** «بصمة التحقق» موحّدة في Dashboard + Settings.
 
 تحقق: `tsc` ✅ · `vite build` ✅ · `cargo check` ✅ (تحذيرات قديمة فقط). لم يُشغَّل التطبيق فعلياً — يحتاج تجربة يدوية للنقل والـ RTL البصري.
+
+### 2026-09-03 — الدفعة 4 (جزئي) + الدفعة 5 (جزئي)
+- **4.4 ✅** `items(discoveredDevices, key = { it.id })` و`items(count=…, key=…)` للسجل مع اشتقاق `asReversed()` خارج المسار الساخن.
+- **5.2 ✅** وثيقة `UI-UX-Design-Spec.md`: جدول حالة حيّ بدل ادعاء «جاهز، لا تخمين».
+- **متبقٍّ (Android):** 4.1/4.2/4.3/4.5/4.6/4.7/4.8/4.9/4.10 — تحتاج بيئة Gradle/Android SDK للبناء والتحقق. لم تُنفَّذ لتجنّب دفع Kotlin غير مُختبَر عبر 12 ملف واجهة. تُنفَّذ في PR منفصل على جهاز به Android Studio.
+- **متبقٍّ (منظومة):** 5.1 مولّد `design/tokens.json` · 5.3 إعادة تسمية حزمة `com.example` · 5.4 معاينات/لقطات.
