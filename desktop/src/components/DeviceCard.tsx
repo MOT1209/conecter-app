@@ -38,7 +38,7 @@ export function DeviceCard({ device, selected, onConnect, progress }: Props) {
       <div className="device-card__right">
         <StatusBadge status={device.status} />
         {onConnect && device.status === 'online' && (
-          <ChevronRight size={16} className="text-secondary" />
+          <ChevronRight size={16} className="text-secondary icon-flip-rtl" />
         )}
       </div>
       {progress !== undefined && progress > 0 && (

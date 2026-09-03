@@ -4,8 +4,9 @@
   /* ── Brand (Cyan-Teal accent) ── */
   --color-primary:        #009E89;
   --color-primary-hover:  #007A6A;
-  --color-primary-10:     rgba(0, 158, 137, 0.12);
+  --color-primary-soft:   rgba(0, 158, 137, 0.12);
   --color-secondary:      #009E89;
+  --color-error-hover:    #B91C1C;
 
   /* ── Backgrounds ── */
   --color-bg:             #F1F5FB;
@@ -55,8 +56,8 @@
   --space-16: 64px;
 
   /* ── Typography ── */
-  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
-  --font-mono: 'DM Mono', 'JetBrains Mono', 'Fira Code', monospace;
+  --font-sans: 'IBM Plex Sans Arabic', 'Inter', 'Segoe UI', Tahoma, system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', 'DM Mono', ui-monospace, 'JetBrains Mono', monospace;
 
   --type-display: 500 28px/1.2 var(--font-mono);
   --type-h1:      700 22px/1.30 var(--font-sans);
@@ -77,8 +78,9 @@
 [data-theme="dark"] {
   --color-primary:        #00BFA5;
   --color-primary-hover:  #007F6E;
-  --color-primary-10:     rgba(0, 191, 165, 0.15);
+  --color-primary-soft:   rgba(0, 191, 165, 0.15);
   --color-secondary:      #00BFA5;
+  --color-error-hover:    #F87171;
 
   --color-bg:             #0B1120;
   --color-surface:        #131D30;

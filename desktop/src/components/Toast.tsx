@@ -19,9 +19,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const nextIdRef = useRef(0);
 
+  // Keep at most 3 on screen; a flood of toasts otherwise scrolls off-viewport.
+  const MAX_VISIBLE = 3;
+
   const toast = useCallback((message: string, type: ToastType = 'info') => {
     const id = ++nextIdRef.current;
-    setToasts(p => [...p, { id, type, message }]);
+    setToasts(p => [...p, { id, type, message }].slice(-MAX_VISIBLE));
     setTimeout(() => setToasts(p => p.filter(t => t.id !== id)), type === 'error' ? 5000 : 3000);
   }, []);
 
@@ -30,12 +33,17 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={{ toast }}>
       {children}
-      <div className="toast-container">
+      <div className="toast-container" role="status" aria-live="polite" aria-atomic="false">
         {toasts.map(t => (
           <div key={t.id} className={`toast toast-${t.type}`}>
             {ICONS[t.type]}
             <span style={{ flex: 1 }}>{t.message}</span>
-            <button className="btn-icon" onClick={() => remove(t.id)} style={{ color: 'inherit', width: 24, height: 24 }}>
+            <button
+              className="btn-icon"
+              onClick={() => remove(t.id)}
+              aria-label="إغلاق الإشعار"
+              style={{ color: 'inherit', width: 32, height: 32 }}
+            >
               <X size={14} />
             </button>
           </div>

@@ -4,11 +4,19 @@ import { invoke } from '@tauri-apps/api/core';
 
 interface Props { theme: 'light' | 'dark'; onThemeChange: (t: 'light' | 'dark') => void; }
 
-function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
   return (
-    <div className={`toggle ${checked ? 'toggle--on' : ''}`} onClick={() => onChange(!checked)}>
-      <div className="toggle__thumb" />
-    </div>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      className={`toggle ${checked ? 'toggle--on' : ''}`}
+      onClick={() => onChange(!checked)}
+    >
+      <span className="toggle__thumb" />
+    </button>
   );
 }
 
@@ -63,7 +71,6 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
   const [clipboardAuto, setClipboardAuto] = useState(true);
   const [autoDiscover, setAutoDiscover] = usePref('autoDiscover', true);
   const [autoReconnect, setAutoReconnect] = usePref('autoReconnect', true);
-  const [bluetoothFallback, setBluetoothFallback] = usePref('bluetoothFallback', true);
 
   useEffect(() => {
     invoke<boolean>('get_clipboard_sync_enabled').then(setClipboardSync).catch(() => {});
@@ -122,30 +129,30 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
       {/* Connection */}
       <Section title="الاتصال" icon={<Monitor size={16} />}>
         <SettingRow label="الاكتشاف التلقائي" sub="البحث عن الأجهزة على نفس الشبكة">
-          <Toggle checked={autoDiscover} onChange={setAutoDiscover} />
+          <Toggle label="الاكتشاف التلقائي" checked={autoDiscover} onChange={setAutoDiscover} />
         </SettingRow>
         <div className="divider" style={{ margin: 0 }} />
         <SettingRow label="إعادة الاتصال التلقائي" sub="إعادة المحاولة عند انقطاع الاتصال">
-          <Toggle checked={autoReconnect} onChange={setAutoReconnect} />
+          <Toggle label="إعادة الاتصال التلقائي" checked={autoReconnect} onChange={setAutoReconnect} />
         </SettingRow>
         <div className="divider" style={{ margin: 0 }} />
-        <SettingRow label="النقل عبر الإنترنت" sub="قريباً">
-          <Toggle checked={false} onChange={() => {}} />
+        <SettingRow label="النقل عبر الإنترنت" sub="غير متاح بعد — النقل يتم عبر الشبكة المحلية فقط">
+          <span className="badge badge-neutral">قيد التطوير</span>
         </SettingRow>
         <div className="divider" style={{ margin: 0 }} />
-        <SettingRow label="الاتصال عبر البلوتوث" sub="عندما لا يتوفر Wi-Fi">
-          <Toggle checked={bluetoothFallback} onChange={setBluetoothFallback} />
+        <SettingRow label="الاتصال عبر البلوتوث" sub="غير متاح بعد — بديل عند غياب Wi-Fi">
+          <span className="badge badge-neutral">قيد التطوير</span>
         </SettingRow>
       </Section>
 
       {/* Clipboard */}
       <Section title="مزامنة الحافظة" icon={<Clipboard size={16} />}>
         <SettingRow label="تفعيل المزامنة" sub="مزامنة النصوص بين الأجهزة">
-          <Toggle checked={clipboardSync} onChange={handleClipboardSync} />
+          <Toggle label="تفعيل مزامنة الحافظة" checked={clipboardSync} onChange={handleClipboardSync} />
         </SettingRow>
         <div className="divider" style={{ margin: 0 }} />
         <SettingRow label="مزامنة تلقائية" sub="مزامنة فورية عند نسخ النص">
-          <Toggle checked={clipboardAuto} onChange={handleClipboardAuto} />
+          <Toggle label="مزامنة الحافظة تلقائياً" checked={clipboardAuto} onChange={handleClipboardAuto} />
         </SettingRow>
       </Section>
 

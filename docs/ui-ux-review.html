@@ -1,0 +1,510 @@
+<title>مراجعة واجهة DeviceLink</title>
+<meta name="description" content="مراجعة UI/UX لتطبيق DeviceLink — أخطاء وتصحيحات وتطويرات مقترحة عبر Desktop وAndroid.">
+<style>
+:root{
+  --ground:#EEF2F7;
+  --surface:#FFFFFF;
+  --surface-2:#E4ECF7;
+  --border:#C8D6E8;
+  --ink:#0B1120;
+  --ink-2:#3A5070;
+  --ink-3:#7A94B0;
+  --accent:#00897B;
+  --accent-soft:rgba(0,137,123,0.12);
+  --high:#DC2626;
+  --high-soft:rgba(220,38,38,0.12);
+  --med:#B45309;
+  --med-soft:rgba(180,83,9,0.12);
+  --low:#2563EB;
+  --low-soft:rgba(37,99,235,0.10);
+  --ok:#15803D;
+  --ok-soft:rgba(21,128,61,0.12);
+  --shadow:0 1px 2px rgba(11,17,32,.06),0 6px 20px rgba(11,17,32,.05);
+  --font-body:"IBM Plex Sans Arabic","Segoe UI",Tahoma,sans-serif;
+  --font-mono:"IBM Plex Mono","DM Mono",ui-monospace,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --ground:#0B1120;
+    --surface:#131D30;
+    --surface-2:#1E2D48;
+    --border:#253550;
+    --ink:#E2E8F4;
+    --ink-2:#8CA0BC;
+    --ink-3:#4E6280;
+    --accent:#2DD4BF;
+    --accent-soft:rgba(45,212,191,0.15);
+    --high:#F87171;
+    --high-soft:rgba(248,113,113,0.15);
+    --med:#FBBF24;
+    --med-soft:rgba(251,191,36,0.15);
+    --low:#60A5FA;
+    --low-soft:rgba(96,165,250,0.14);
+    --ok:#4ADE80;
+    --ok-soft:rgba(74,222,128,0.15);
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.35);
+  }
+}
+:root[data-theme="dark"]{
+  --ground:#0B1120;
+  --surface:#131D30;
+  --surface-2:#1E2D48;
+  --border:#253550;
+  --ink:#E2E8F4;
+  --ink-2:#8CA0BC;
+  --ink-3:#4E6280;
+  --accent:#2DD4BF;
+  --accent-soft:rgba(45,212,191,0.15);
+  --high:#F87171;
+  --high-soft:rgba(248,113,113,0.15);
+  --med:#FBBF24;
+  --med-soft:rgba(251,191,36,0.15);
+  --low:#60A5FA;
+  --low-soft:rgba(96,165,250,0.14);
+  --ok:#4ADE80;
+  --ok-soft:rgba(74,222,128,0.15);
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.35);
+}
+
+*{box-sizing:border-box}
+html{direction:rtl}
+body{
+  margin:0;background:var(--ground);color:var(--ink);
+  font-family:var(--font-body);font-size:16px;line-height:1.7;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:66rem;margin:0 auto;padding:clamp(1.2rem,4vw,3.5rem) clamp(1rem,4vw,2.5rem)}
+h1,h2,h3{text-wrap:balance;line-height:1.3;margin:0}
+a{color:var(--accent)}
+
+/* header */
+.masthead{border-bottom:2px solid var(--ink);padding-bottom:1.5rem;margin-bottom:2.5rem}
+.eyebrow{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.18em;text-transform:uppercase;color:var(--accent);margin-bottom:.6rem}
+.masthead h1{font-size:clamp(1.9rem,5vw,2.9rem);font-weight:700;letter-spacing:-.01em}
+.masthead p{color:var(--ink-2);margin:.9rem 0 0;max-width:52ch}
+.meta{display:flex;flex-wrap:wrap;gap:.4rem 1.4rem;margin-top:1.3rem;font-family:var(--font-mono);font-size:.78rem;color:var(--ink-3)}
+.meta b{color:var(--ink-2);font-weight:500}
+
+/* scorecard */
+.scorecard{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:1px;background:var(--border);border:1px solid var(--border);border-radius:14px;overflow:hidden;margin-bottom:2rem}
+.tile{background:var(--surface);padding:1.1rem 1.2rem}
+.tile .n{font-family:var(--font-mono);font-size:2rem;font-weight:600;font-variant-numeric:tabular-nums;line-height:1}
+.tile .k{font-size:.8rem;color:var(--ink-2);margin-top:.35rem}
+.tile.high .n{color:var(--high)}
+.tile.med .n{color:var(--med)}
+.tile.low .n{color:var(--low)}
+
+/* chart */
+.chartcard{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1.4rem 1.5rem;margin-bottom:2.5rem;box-shadow:var(--shadow)}
+.chartcard h3{font-size:1rem;margin-bottom:1rem}
+.bars{display:flex;flex-direction:column;gap:.7rem}
+.barrow{display:grid;grid-template-columns:7.5rem 1fr;align-items:center;gap:.8rem;font-size:.85rem}
+.barrow .lab{color:var(--ink-2)}
+.track{background:var(--surface-2);border-radius:6px;height:1.5rem;position:relative;overflow:hidden}
+.fill{position:absolute;inset-block:0;inset-inline-start:0;border-radius:6px;display:flex;align-items:center;justify-content:flex-end;padding-inline-end:.5rem;font-family:var(--font-mono);font-size:.72rem;color:#fff;font-variant-numeric:tabular-nums}
+
+/* section */
+section{margin-bottom:3rem}
+.sec-head{display:flex;align-items:baseline;gap:.8rem;border-bottom:1px solid var(--border);padding-bottom:.6rem;margin-bottom:1.6rem}
+.sec-head h2{font-size:1.4rem;font-weight:700}
+.sec-head .count{font-family:var(--font-mono);font-size:.8rem;color:var(--ink-3);margin-inline-start:auto}
+.lead{color:var(--ink-2);margin:0 0 1.6rem;max-width:64ch}
+
+/* finding */
+.finding{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:1.2rem 1.3rem;margin-bottom:1rem;box-shadow:var(--shadow)}
+.finding > header{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;margin-bottom:.7rem}
+.finding h3{font-size:1.03rem;font-weight:600;flex:1;min-width:14rem}
+.id{font-family:var(--font-mono);font-size:.74rem;color:var(--ink-3)}
+.chip{font-family:var(--font-mono);font-size:.68rem;letter-spacing:.04em;text-transform:uppercase;padding:.2rem .5rem;border-radius:5px;white-space:nowrap}
+.chip.high{background:var(--high-soft);color:var(--high)}
+.chip.med{background:var(--med-soft);color:var(--med)}
+.chip.low{background:var(--low-soft);color:var(--low)}
+.chip.tag{background:var(--surface-2);color:var(--ink-2)}
+.finding dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:.35rem .9rem;font-size:.92rem}
+.finding dt{font-family:var(--font-mono);font-size:.72rem;color:var(--ink-3);padding-top:.2rem;white-space:nowrap}
+.finding dd{margin:0;color:var(--ink-2)}
+.finding dd.fix{color:var(--ink)}
+code{font-family:var(--font-mono);font-size:.85em;background:var(--surface-2);padding:.1rem .35rem;border-radius:4px}
+pre{font-family:var(--font-mono);font-size:.8rem;line-height:1.6;background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:.8rem 1rem;overflow-x:auto;direction:ltr;text-align:left;margin:.6rem 0 0}
+pre .del{color:var(--high)}
+pre .add{color:var(--ok)}
+
+/* callout */
+.callout{background:var(--accent-soft);border-inline-start:3px solid var(--accent);border-radius:0 10px 10px 0;padding:1.1rem 1.3rem;margin-bottom:1rem}
+.callout h3{font-size:1rem;margin-bottom:.4rem}
+.callout p{margin:.3rem 0;color:var(--ink-2);font-size:.92rem}
+.callout code{background:var(--surface)}
+
+ul.plain{margin:.4rem 0 0;padding-inline-start:1.2rem;color:var(--ink-2);font-size:.92rem}
+ul.plain li{margin-bottom:.3rem}
+
+footer{border-top:1px solid var(--border);margin-top:3rem;padding-top:1.4rem;font-size:.82rem;color:var(--ink-3);font-family:var(--font-mono)}
+
+@media (max-width:560px){
+  .finding dl{grid-template-columns:1fr}
+  .finding dt{padding-top:.4rem}
+  .barrow{grid-template-columns:5.5rem 1fr}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+
+<div class="wrap">
+
+<header class="masthead">
+  <div class="eyebrow">مراجعة تصميم · DeviceLink v0.2.0</div>
+  <h1>مراجعة واجهة الاستخدام والتجربة</h1>
+  <p>فحص لواجهتي التطبيق — سطح المكتب (Tauri + React) والهاتف (Jetpack Compose) — مقارنةً بوثيقة <code>docs/UI-UX-Design-Spec.md</code> ومعايير <code>ui-ux-pro-max</code>. كل بند: الخطأ، التصحيح، ثم لمحة تطوير.</p>
+  <div class="meta">
+    <span><b>التاريخ:</b> 2026-09-03</span>
+    <span><b>النطاق:</b> desktop/src · android/app/src · docs</span>
+    <span><b>الأولوية:</b> <span style="color:var(--high)">■</span> عالية · <span style="color:var(--med)">■</span> متوسطة · <span style="color:var(--low)">■</span> منخفضة</span>
+  </div>
+</header>
+
+<div class="scorecard">
+  <div class="tile"><div class="n">28</div><div class="k">إجمالي البنود</div></div>
+  <div class="tile high"><div class="n">11</div><div class="k">أولوية عالية</div></div>
+  <div class="tile med"><div class="n">12</div><div class="k">أولوية متوسطة</div></div>
+  <div class="tile low"><div class="n">5</div><div class="k">أولوية منخفضة</div></div>
+</div>
+
+<div class="chartcard">
+  <h3>توزيع البنود حسب المنطقة</h3>
+  <div class="bars">
+    <div class="barrow"><span class="lab">سطح المكتب</span>
+      <div class="track"><div class="fill" style="width:46%;background:var(--accent)">12</div></div></div>
+    <div class="barrow"><span class="lab">Android</span>
+      <div class="track"><div class="fill" style="width:38%;background:var(--low)">10</div></div></div>
+    <div class="barrow"><span class="lab">مشترك / منظومة</span>
+      <div class="track"><div class="fill" style="width:23%;background:var(--med)">6</div></div></div>
+  </div>
+</div>
+
+<section>
+  <div class="sec-head"><h2>ملخص تنفيذي</h2></div>
+  <p class="lead">التطبيق يملك نظام تصميم مكتوباً بعناية (رموز ألوان، مقياس خطوط، مكوّنات)، لكن ثلاث مشكلات جوهرية تتكرر عبر كل الشاشات:</p>
+  <ul class="plain">
+    <li><b>لا يوجد دعم RTL فعلي.</b> كل النصوص عربية لكن الاتجاه <code>ltr</code>: الحدود، الأيقونات الاتجاهية، موضع الإشعارات، ومحاذاة النص كلها معكوسة.</li>
+    <li><b>الخط العربي غير محمّل.</b> الوثيقة تحدد <code>IBM Plex Sans Arabic</code> لكن الكود يحمّل <code>Inter + DM Mono</code> فقط — العربية تُعرض بخط النظام الاحتياطي، وفي تطبيق «بلا إنترنت» يُحمَّل الخط من Google.</li>
+    <li><b>انحراف نظام التصميم.</b> ثلاثة مصادر حقيقة (الوثيقة، <code>tokens.css</code>، <code>Color.kt</code>) تختلف فيما بينها: الوثيقة تقول أزرق <code>#2563EB</code> والكود أخضر مخضرّ <code>#009E89</code>؛ الوثيقة تدّعي «جاهز للتسليم، لا تخمين مطلوب» بينما ~40% انحرف.</li>
+    <li><b>ثغرات في إمكانية الوصول.</b> عناصر تفاعلية مبنية على <code>&lt;div onClick&gt;</code> بلا لوحة مفاتيح ولا أدوار ARIA؛ أيقونات بلا <code>contentDescription</code>.</li>
+    <li><b>ميزات وهمية.</b> أزرار «استقبال» و«بلوتوث» و«النقل عبر الإنترنت» معروضة لكنها بلا وظيفة.</li>
+  </ul>
+</section>
+
+<section>
+  <div class="sec-head"><h2>سطح المكتب — Tauri + React</h2><span class="count">12 بنداً</span></div>
+  <p class="lead">الملفات: <code>desktop/index.html</code> · <code>src/index.css</code> · <code>src/App.css</code> · <code>src/screens/*</code> · <code>src/components/*</code></p>
+
+  <article class="finding">
+    <header><span class="id">D-01</span><span class="chip high">عالية</span><span class="chip tag">RTL</span>
+      <h3>الوثيقة كلها عربية لكن المستند <code>ltr</code></h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd><code>&lt;html lang="en"&gt;</code> بلا <code>dir</code>. النتيجة: <code>border-left</code> في شريط الاتصال وبنود الشريط الجانبي على الجهة الخطأ، الإشعارات أسفل اليمين بدل اليسار، أيقونة البحث في <code>HistoryScreen</code> بـ <code>left:12px</code>، و<code>padding-left:36</code> على الحقل.</dd>
+      <dt>التصحيح</dt><dd class="fix">اضبط <code>&lt;html lang="ar" dir="rtl"&gt;</code>، ثم استبدل كل الخصائص الفيزيائية بخصائص منطقية: <code>margin-inline-start</code>، <code>border-inline-start</code>، <code>padding-inline</code>، <code>inset-inline-start</code>. اعكس <code>ChevronRight</code> ← <code>ChevronLeft</code> أو استخدم <code>transform:scaleX(-1)</code> عند <code>[dir=rtl]</code>.</dd>
+      <dt>تطوير</dt><dd>أضف اختبار لقطة شاشة (Playwright) للوضعين RTL/LTR حتى لا يتكرر الانحراف.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">D-02</span><span class="chip high">عالية</span><span class="chip tag">خطوط</span>
+      <h3>الخط العربي غير محمّل + تحميل خط عن بُعد في تطبيق أوفلاين</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd><code>index.css</code> يحمّل <code>Inter</code> + <code>DM Mono</code> عبر <code>@import url(fonts.googleapis.com…)</code>. لا خط عربي، و<code>@import</code> يوقف العرض (render-blocking)، والاعتماد على الشبكة يناقض شعار «Wi-Fi محلي فقط».</dd>
+      <dt>التصحيح</dt><dd class="fix">ضمّن <code>IBM Plex Sans Arabic</code> (أو <code>Noto Kufi Arabic</code> / <code>Cairo</code>) و<code>Inter</code> محلياً في <code>src/assets/fonts/</code> عبر <code>@font-face</code> مع <code>font-display:swap</code>، واحذف <code>@import</code>. حدّث <code>--font-sans</code> ليبدأ بالخط العربي.</dd>
+      <dt>تطوير</dt><dd>استخدم <code>font-feature-settings</code> لأرقام مصفوفة، وفعّل <code>font-variant-numeric:tabular-nums</code> على كل عمود أرقام (الأحجام، النسب، السرعة).</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">D-03</span><span class="chip high">عالية</span><span class="chip tag">UX</span>
+      <h3>لا توجد أزرار إيقاف/استئناف/إلغاء أثناء النقل</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd>في <code>Dashboard.tsx</code>: <code>&lt;TransferCard key={t.id} transfer={t} /&gt;</code> — لا تُمرَّر <code>onPause/onResume/onCancel</code>، فتختفي كل عناصر التحكم. الوثيقة (§3.9) تشترط ظهورها دائماً أثناء النقل.</dd>
+      <dt>التصحيح</dt><dd class="fix">مرّر المعالِجات التي تستدعي أوامر Tauri (<code>invoke('pause_transfer', …)</code> إلخ) وأضفها للـ backend إن لم تكن موجودة.</dd>
+      <dt>تطوير</dt><dd>أضف حالة «Paused» بصرية (شريط تقدّم بلون <code>--color-warning</code> موجود مسبقاً في CSS لكن غير مُفعَّل من غير معالِجات).</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">D-04</span><span class="chip high">عالية</span><span class="chip tag">A11y</span>
+      <h3>مفاتيح التبديل والبطاقات غير قابلة للوصول بلوحة المفاتيح</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd><code>&lt;div className="toggle" onClick&gt;</code> في <code>SettingsScreen</code> و<code>Dashboard</code> — لا <code>role</code>، لا <code>tabindex</code>، لا معالج مفاتيح، لا <code>aria-checked</code>. كذلك <code>.device-card</code> و<code>.filter-chip</code> (الأخيرة زر فعلاً، جيد). قاعدة <code>*:focus-visible</code> العامة لا تنفع عناصر لا تستقبل التركيز.</dd>
+      <dt>التصحيح</dt><dd class="fix">حوّلها إلى <code>&lt;button role="switch" aria-checked={v}&gt;</code>. مثال:</dd>
+    </dl>
+<pre><span class="del">- &lt;div className={`toggle ${on?'toggle--on':''}`} onClick={()=&gt;set(!on)}&gt;</span>
+<span class="add">+ &lt;button type="button" role="switch" aria-checked={on}</span>
+<span class="add">+   className={`toggle ${on?'toggle--on':''}`} onClick={()=&gt;set(!on)}&gt;</span>
+    &lt;div className="toggle__thumb" /&gt;
+<span class="del">- &lt;/div&gt;</span>
+<span class="add">+ &lt;/button&gt;</span></pre>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">D-05</span><span class="chip high">عالية</span><span class="chip tag">UX</span>
+      <h3>منطقة السحب والإفلات تبدو فعّالة لكنها لا تعمل</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd><code>onDrop</code> في <code>Dashboard</code> يعرض دائماً toast: «استخدم زر اختيار الملفات» ويعيد الحالة إلى <code>empty</code>. المستخدم يرى منطقة إفلات كبيرة + رسم متحرك <code>dropPulse</code> ثم لا شيء.</dd>
+      <dt>التصحيح</dt><dd class="fix">في Tauri v2 استخدم <code>getCurrentWebview().onDragDropEvent()</code> الذي يوفّر المسارات الحقيقية، واربطه بـ <code>send_file</code>. إن تعذّر، أزل مظهر منطقة الإفلات واجعلها زر اختيار واضحاً فقط — لا توفّر affordance كاذبة.</dd>
+      <dt>تطوير</dt><dd><code>onDragLeave</code> يُطلَق على العناصر الأبناء ويسبب وميضاً؛ استخدم عدّاد <code>dragenter/dragleave</code> أو <code>relatedTarget</code>.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">D-06</span><span class="chip med">متوسطة</span><span class="chip tag">بيانات</span>
+      <h3>اسم الجهاز و«الوقت المتبقي» قيم ثابتة مضلِّلة</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd>في <code>App.tsx</code> كل صفوف السجل تُعيَّن <code>deviceName: 'الجهاز'</code>. و<code>secsRemaining</code> دائماً <code>0</code> فتُعرض «0ث» في <code>TransferCard</code>. و<code>speedMbps</code> يُسمّى Mbps لكن يُعرض «MB/s».</dd>
+      <dt>التصحيح</dt><dd class="fix">مرّر اسم الجهاز الحقيقي من حدث التقدّم/الاتصال. احسب ETA = <code>(fileSize·(1−progress))/(speed)</code>. وحّد التسمية على <code>speedMBps</code>.</dd>
+      <dt>تطوير</dt><dd>أظهر «— » بدل «0ث» حين لا تتوفر قيمة، لتجنّب الثقة الزائفة.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">D-07</span><span class="chip med">متوسطة</span><span class="chip tag">وسم</span>
+      <h3>وسوم صفحة افتراضية</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd><code>&lt;title&gt;Tauri + React + Typescript&lt;/title&gt;</code>، أيقونة <code>/vite.svg</code>، لا <code>meta description</code>، لا <code>lang="ar"</code>.</dd>
+      <dt>التصحيح</dt><dd class="fix"><code>&lt;title&gt;DeviceLink&lt;/title&gt;</code> + أيقونة العلامة + <code>&lt;html lang="ar" dir="rtl"&gt;</code> + لون خلفية أولي يطابق <code>--color-bg</code> لتجنّب وميض أبيض عند الإقلاع.</dd>
+      <dt>تطوير</dt><dd>أضف شريط عنوان مخصّص (الوثيقة §4.1) أو صرّح صراحةً بإبقاء زخرفة النظام.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">D-08</span><span class="chip med">متوسطة</span><span class="chip tag">A11y</span>
+      <h3>الإشعارات (Toasts) بلا منطقة حيّة ولا حد أقصى</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd><code>.toast-container</code> ليس <code>aria-live</code>؛ قارئ الشاشة لا يعلن الرسائل. لا حد لعدد الإشعارات المتراكمة، وبعضها قد يخرج خارج الشاشة. زر إغلاق الـ toast <code>24px</code> — دون حد اللمس/النقر.</dd>
+      <dt>التصحيح</dt><dd class="fix"><code>&lt;div class="toast-container" role="status" aria-live="polite"&gt;</code>، حدّ العدد بـ 3، أوقف المؤقّت عند المرور بالفأرة، كبّر زر الإغلاق إلى <code>32px</code>.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">D-09</span><span class="chip med">متوسطة</span><span class="chip tag">اتساق</span>
+      <h3>تسمية مزدوجة لنفس القيمة: «كود الاقتران» مقابل «بصمة الشهادة»</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd><code>Dashboard</code> يعرض أول 8 خانات من <code>tls_fingerprint</code> بعنوان «كود الاقتران» (يوحي بأنه قابل للإدخال)، و<code>SettingsScreen</code> يعرض نفس القيمة بعنوان «بصمة الشهادة».</dd>
+      <dt>التصحيح</dt><dd class="fix">وحّد المصطلح: «بصمة التحقق» في الموضعين، مع جملة واحدة: «قارنها بما يظهر على هاتفك». إن كان هناك كود اقتران رقمي فعلي فاعرضه منفصلاً.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">D-10</span><span class="chip med">متوسطة</span><span class="chip tag">حالات</span>
+      <h3>لا حالات تحميل/هيكل عظمي؛ ووميض «لا عمليات نقل»</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd>الوثيقة §6 تشترط Skeleton للاكتشاف والسجل و QR. <code>Dashboard</code> يعرض <code>empty-state</code> فوراً قبل ردّ الـ backend، و<code>catch{}</code> صامت في <code>fetchTransfers/fetchDevices</code>.</dd>
+      <dt>التصحيح</dt><dd class="fix">أضف حالة <code>loading</code> صريحة (ثلاث حالات: تحميل / فارغ / بيانات) وصفوف skeleton بسيطة (<code>animate-pulse</code> يحترم <code>prefers-reduced-motion</code>).</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">D-11</span><span class="chip low">منخفضة</span><span class="chip tag">DRY</span>
+      <h3>دالة تنسيق الحجم مكرّرة 3 مرات</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd><code>fmtSize</code> معرّفة في <code>TransferCard.tsx</code> و<code>HistoryScreen.tsx</code>، ومكرّرة inline داخل <code>Dashboard.tsx</code> بمنطق مختلف قليلاً (KB مقابل B).</dd>
+      <dt>التصحيح</dt><dd class="fix">انقلها إلى <code>src/lib/format.ts</code> واستوردها. وحّد العتبات (‎1e3/1e6/1e9‎).</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">D-12</span><span class="chip low">منخفضة</span><span class="chip tag">تسمية</span>
+      <h3>رمز <code>--color-primary-10</code> يوحي بـ 10% وقيمته 12–15%</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd>في <code>tokens.css</code>: <code>--color-primary-10: rgba(0,158,137,0.12)</code> وفي الداكن <code>0.15</code>. الاسم مضلِّل.</dd>
+      <dt>التصحيح</dt><dd class="fix">أعد التسمية إلى <code>--color-primary-soft</code> أو اضبط القيمة على <code>0.10</code> فعلاً. <code>.btn-destructive:hover</code> يستخدم <code>opacity:.88</code> بينما بقية الأزرار تغيّر اللون — وحّد النمط.</dd>
+    </dl>
+  </article>
+</section>
+
+<section>
+  <div class="sec-head"><h2>Android — Jetpack Compose</h2><span class="count">10 بنود</span></div>
+  <p class="lead">الملفات: <code>android/app/src/main/java/com/example/devicelink/theme/*</code> · <code>ui/home/HomeScreen.kt</code> · <code>res/values/strings.xml</code></p>
+
+  <article class="finding">
+    <header><span class="id">A-01</span><span class="chip high">عالية</span><span class="chip tag">i18n</span>
+      <h3>كل النصوص مكتوبة داخل Kotlin — لا يوجد <code>strings.xml</code></h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd><code>strings.xml</code> يحوي <code>app_name</code> فقط. «متصل»، «جاري البحث…»، «إرسال»، «استئناف»… كلها سلاسل حرفية في الكود. لا <code>values-ar</code>/<code>values-en</code>، ولا <code>stringResource()</code>.</dd>
+      <dt>التصحيح</dt><dd class="fix">انقل كل السلاسل إلى <code>res/values/strings.xml</code> (كلغة افتراضية) و<code>values-en</code>. استخدم <code>stringResource(R.string.…)</code>.</dd>
+      <dt>تطوير</dt><dd>يفتح الباب للإنجليزية والمراجعة اللغوية دون لمس الكود.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">A-02</span><span class="chip high">عالية</span><span class="chip tag">بيانات</span>
+      <h3>البطاقة تعرض «Windows» وأيقونة شاشة لكل الأجهزة</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd><code>DeviceCard</code> في <code>HomeScreen.kt</code>: <code>Text("Windows", …)</code> و<code>Icons.Default.Monitor</code> ثابتان — يتجاهلان منصّة الجهاز. و<code>StatusBadge(online = true)</code> ثابت: كل جهاز مكتشَف يظهر «متصل».</dd>
+      <dt>التصحيح</dt><dd class="fix">اربط بـ <code>device.platform</code>: <code>if (android) Icons.Default.Smartphone else Icons.Default.DesktopWindows</code>، والنص من الحقل الحقيقي، والحالة من <code>device.isReachable</code>.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">A-03</span><span class="chip high">عالية</span><span class="chip tag">حالة</span>
+      <h3>حالة UI بلا نوع: <code>List&lt;Map&lt;String, Any&gt;&gt;</code></h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd><code>history: List&lt;Map&lt;String, Any&gt;&gt;</code> يُمرَّر للواجهة و<code>record["file_size"] as? Long</code> هشّ. يخالف قاعدة <code>ui-ux-pro-max</code> لـ Compose رقم 5 (نمذجة الحالة بـ <code>data class</code>/<code>sealed</code>) وقاعدة 12–13 (لا منطق أعمال في الواجهة).</dd>
+      <dt>التصحيح</dt><dd class="fix">عرّف <code>data class TransferRecord(val name:String, val sizeBytes:Long, …)</code> و<code>sealed interface HomeUiState { Loading; Empty; Data(...) }</code> من <code>MainScreenViewModel</code>.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">A-04</span><span class="chip high">عالية</span><span class="chip tag">أداء</span>
+      <h3><code>LazyColumn</code> بلا <code>key</code> + حساب داخل جسم الـ composable</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd><code>items(discoveredDevices)</code> و<code>items(history.takeLast(5).reversed())</code> — بلا <code>key=</code> (قاعدة Compose 19، خطورة عالية: قفز العناصر). و<code>takeLast(5).reversed()</code> يُعاد حسابه كل recomposition.</dd>
+      <dt>التصحيح</dt><dd class="fix"><code>items(devices, key = { it.id })</code>. انقل الاشتقاق إلى <code>remember(history)</code> أو إلى ViewModel.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">A-05</span><span class="chip med">متوسطة</span><span class="chip tag">الوضع الداكن</span>
+      <h3>ألوان light ثابتة تُستخدم في الوضع الداكن</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd><code>StatusBadge</code> يقارن <code>MaterialTheme.colorScheme.background == BgDark</code> كحيلة لكشف الوضع، و<code>ConnectionBanner</code> يستخدم <code>SuccessLight</code> ثابتاً، والشارات تستخدم <code>Surface2Light</code>/<code>TextSecL</code> مباشرةً.</dd>
+      <dt>التصحيح</dt><dd class="fix">مرّر كل الألوان عبر <code>MaterialTheme.colorScheme</code> (أضف رموزاً دلالية مخصّصة عبر <code>CompositionLocal</code> إن لزم). لا تقارن قيم الألوان لكشف الثيم.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">A-06</span><span class="chip med">متوسطة</span><span class="chip tag">A11y</span>
+      <h3>أيقونات بلا <code>contentDescription</code> وأيقونات اتجاهية لا تنعكس</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd>معظم الأيقونات <code>Icon(..., null)</code> (قاعدة Compose 40). و<code>Icons.Default.ChevronRight</code> / <code>Upload</code> / <code>Download</code> لا تنعكس في RTL.</dd>
+      <dt>التصحيح</dt><dd class="fix"><code>Icons.AutoMirrored.Filled.*</code> للأيقونات الاتجاهية، و<code>contentDescription</code> ذو معنى لكل أيقونة تحمل معلومة (حالة النجاح/الفشل، السهم).</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">A-07</span><span class="chip med">متوسطة</span><span class="chip tag">UX</span>
+      <h3>«جاري البحث…» حالة وحيدة — لا حالة «لا أجهزة» نهائية</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd><code>ConnectionBanner</code> غير المتصل يعرض دائماً «جاري البحث عن أجهزة…»، و<code>CircularProgressIndicator</code> يدور بلا مهلة. الوثيقة تشترط حالة فارغة مع «البحث مرة أخرى» بعد 2–5 ث من mDNS.</dd>
+      <dt>التصحيح</dt><dd class="fix">ثلاث حالات صريحة: Wi-Fi مطفأ / يبحث / لا نتائج (مع زر إعادة). فرّق بينها في الـ ViewModel.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">A-08</span><span class="chip med">متوسطة</span><span class="chip tag">كود مؤقت</span>
+      <h3>أزرار معطّلة وقيم تجريبية مشحونة</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd><code>OutlinedButton(onClick = {})</code> لزر «استقبال». <code>onClipboardSync("صورة من الحافظة")</code> و<code>onLinkShare("https://example.com")</code> قيم ثابتة. شعار التطبيق في <code>TopAppBar</code> رمز <code>"⇄"</code> حرفي يختلف عرضه حسب خط الجهاز.</dd>
+      <dt>التصحيح</dt><dd class="fix">اربط الأزرار بوظائف حقيقية أو أخفِها خلف flag. استبدل «⇄» بأيقونة متجهية من العلامة.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">A-09</span><span class="chip med">متوسطة</span><span class="chip tag">تنقّل</span>
+      <h3>لا شريط تنقّل سفلي (الوثيقة §7.13)</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd>الوثيقة تحدد Bottom Navigation بثلاثة تبويبات (الرئيسية/السجل/الإعدادات) مقابل Sidebar على سطح المكتب. <code>HomeScreen</code> يستخدم أيقونات في الشريط العلوي فقط.</dd>
+      <dt>التصحيح</dt><dd class="fix">أضف <code>NavigationBar</code> مع 3 عناصر، الحالة النشطة بلون <code>primary</code>، الارتفاع 56dp + المنطقة الآمنة.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">A-10</span><span class="chip low">منخفضة</span><span class="chip tag">خطوط</span>
+      <h3><code>FontFamily.Default</code> في كل الأنماط</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd><code>AppTypography</code> يستخدم <code>FontFamily.Default</code> — لا يطابق نية الوثيقة (Inter + IBM Plex Arabic)، ومقياس الخطوط يختلف عن الوثيقة (h1 24→ ما زال 24 هنا لكن سطح المكتب 22).</dd>
+      <dt>التصحيح</dt><dd class="fix">عرّف <code>FontFamily</code> مخصّصاً بخط يدعم العربية في <code>res/font/</code>، ووحّد المقياس مع سطح المكتب من مصدر واحد.</dd>
+    </dl>
+  </article>
+</section>
+
+<section>
+  <div class="sec-head"><h2>مشترك — المنظومة والعملية</h2><span class="count">6 بنود</span></div>
+
+  <article class="finding">
+    <header><span class="id">X-01</span><span class="chip high">عالية</span><span class="chip tag">نظام تصميم</span>
+      <h3>ثلاثة مصادر حقيقة للرموز تختلف فيما بينها</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd><code>docs/UI-UX-Design-Spec.md</code> (أزرق #2563EB، Inter/IBM Plex، h1=24) ≠ <code>tokens.css</code> (تركوازي #009E89، Inter/DM Mono، h1=22) ≠ <code>Color.kt</code>+<code>Type.kt</code> (تركوازي، FontFamily.Default، h1=24).</dd>
+      <dt>التصحيح</dt><dd class="fix">مصدر واحد: <code>design/tokens.json</code> → سكربت يولّد <code>tokens.css</code> و<code>Color.kt</code>/<code>Type.kt</code>. حدّث الوثيقة لتطابق أو علّمها «تاريخية».</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">X-02</span><span class="chip med">متوسطة</span><span class="chip tag">وثيقة</span>
+      <h3>قائمة مراجعة الوثيقة تدّعي اكتمالاً غير محقّق</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd>§12: «[x] كل شاشة لها Loading + Empty + Error»، «[x] Progress واضح في كل لحظة»، وخاتمة «التصميم جاهز للتسليم. لا تخمين مطلوب». الواقع: لا Skeleton، لا أزرار تحكم بالنقل، شاشات Discovery/Onboarding/QR-Pairing المفصّلة غير منفّذة على سطح المكتب.</dd>
+      <dt>التصحيح</dt><dd class="fix">حوّل §12 و§13 إلى جدول حالة حيّ (منفّذ / جزئي / مخطط) يُحدَّث مع كل PR.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">X-03</span><span class="chip med">متوسطة</span><span class="chip tag">ميزات</span>
+      <h3>ميزات معروضة بلا تنفيذ (بلوتوث، النقل عبر الإنترنت)</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd><code>SettingsScreen</code> (سطح المكتب) يعرض «الاتصال عبر البلوتوث» مع toggle مفعّل ويُحفظ في localStorage بلا ربط خلفي؛ لا يوجد إذن BLUETOOTH في الـ manifest ولا كود Rust. «النقل عبر الإنترنت» toggle معطّل لكنه يبدو كأي toggle مطفأ.</dd>
+      <dt>التصحيح</dt><dd class="fix">أخفِ ما لا يعمل، أو ضعه في قسم «قريباً» بمظهر مُعطَّل صريح (<code>opacity</code> + <code>aria-disabled</code> + شارة «قيد التطوير»). README يذكر البلوتوث — نسّق الادعاءات.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">X-04</span><span class="chip med">متوسطة</span><span class="chip tag">A11y</span>
+      <h3>لا فحص تباين ولا أهداف لمس مطابقة</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd>لم يُوثَّق فحص AA (4.5:1). <code>--color-text-disabled #7A94B0</code> على <code>--color-bg</code> قرابة 3:1 فقط. زر إغلاق الـ toast 24px. الوثيقة §11 تشترط 48dp/32px.</dd>
+      <dt>التصحيح</dt><dd class="fix">أضف فحص تباين آلي (سكربت أو مكتبة)، ووحّد الحد الأدنى للمساحات القابلة للنقر.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">X-05</span><span class="chip low">منخفضة</span><span class="chip tag">تسمية</span>
+      <h3>أسماء افتراضية/بها أخطاء إملائية</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd>مجلد المشروع <code>conecter-app</code> (المفترض connector). حزمة Android <code>com.example.devicelink</code> — لا يجوز نشرها بـ <code>com.example</code>.</dd>
+      <dt>التصحيح</dt><dd class="fix">وحّد الاسم (<code>DeviceLink</code>) وأعِد الحزمة إلى نطاق مملوك قبل أي إصدار.</dd>
+    </dl>
+  </article>
+
+  <article class="finding">
+    <header><span class="id">X-06</span><span class="chip low">منخفضة</span><span class="chip tag">اختبار</span>
+      <h3>لا تغطية بصرية / معاينات Compose</h3></header>
+    <dl>
+      <dt>الخطأ</dt><dd>اختبار واحد (<code>MainScreenViewModelTest</code>). لا <code>@Preview</code> للمكوّنات، لا Storybook/لقطات لسطح المكتب.</dd>
+      <dt>التصحيح</dt><dd class="fix">أضف <code>@Preview</code> (فاتح/داكن/RTL) لكل مكوّن، ولقطات Playwright لشاشات سطح المكتب الرئيسية.</dd>
+    </dl>
+  </article>
+</section>
+
+<section>
+  <div class="sec-head"><h2>مهارة <code>ui-ux-pro-max</code> — مُثبّتة</h2></div>
+  <div class="callout">
+    <h3>ما تم</h3>
+    <p>نُسخت المهارة الكاملة (الإصدار 2.13.0) إلى مستودع المشروع:</p>
+    <p><code>.claude/skills/ui-ux-pro-max/</code> — 72 ملفاً · 22 حزمة تقنية تشمل <code>react</code> و<code>jetpack-compose</code> · <code>ux-guidelines.csv</code> (99 قاعدة) · <code>colors.csv</code> · <code>typography.csv</code> · <code>styles.csv</code> · <code>charts.csv</code>.</p>
+    <p>سابقاً كانت نسخة قديمة (ملف واحد) في <code>~/.claude/skills/</code> فقط — الآن نسخة كاملة داخل المشروع تُشارَك مع الفريق عبر git.</p>
+  </div>
+  <div class="callout">
+    <h3>كيف تستخدمه</h3>
+    <p>سكربتات البحث في <code>.claude/skills/ui-ux-pro-max/scripts/</code>:</p>
+    <p><code>python scripts/search.py "transfer progress"</code> — بحث في القواعد · <code>python scripts/design_system.py</code> — توليد نظام تصميم · <code>python scripts/validate_data.py</code>.</p>
+    <p>أو نادِ المهارة مباشرة: اكتب <code>/ui-ux-pro-max</code> في Claude Code ووصّف الشاشة المطلوبة.</p>
+    <p><b>الخطوة التالية:</b> نفّذ <code>git add .claude/skills/ui-ux-pro-max</code> والتزم بها.</p>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head"><h2>خارطة طريق مقترحة</h2></div>
+  <div class="chartcard" style="box-shadow:none">
+    <div class="bars">
+      <div class="barrow"><span class="lab">الدفعة 1</span><div class="track"><div class="fill" style="width:100%;background:var(--high)">RTL + الخط العربي + الوسوم (D-01,D-02,D-07,A-06)</div></div></div>
+      <div class="barrow"><span class="lab">الدفعة 2</span><div class="track"><div class="fill" style="width:82%;background:var(--med)">تحكم النقل + الحالة المنمذجة + إمكانية الوصول (D-03,D-04,A-03,A-04)</div></div></div>
+      <div class="barrow"><span class="lab">الدفعة 3</span><div class="track"><div class="fill" style="width:60%;background:var(--low)">مصدر رموز واحد + حالات فارغة + إزالة الميزات الوهمية (X-01,D-10,A-07,X-03)</div></div></div>
+      <div class="barrow"><span class="lab">الدفعة 4</span><div class="track"><div class="fill" style="width:38%;background:var(--accent)">تنظيف: DRY، تسمية، اختبارات بصرية (D-11,X-05,X-06)</div></div></div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  DeviceLink UI/UX Review · 2026-09-03 · تم الفحص على الفرع main @ 59b4a9a · المصادر: docs/UI-UX-Design-Spec.md، desktop/src، android/app/src
+</footer>
+
+</div>

@@ -306,6 +306,16 @@ pub fn resolve_approval(transfer_id: &str, accepted: bool) -> bool {
     }
 }
 
+/// Set the pause/resume/cancel action for an in-flight transfer. Both the send
+/// and receive loops poll ACTIVE_TRANSFER_STATUS each chunk. `RESUME` clears it.
+pub fn control_transfer(transfer_id: &str, action: &str) {
+    let mut map = lock(&ACTIVE_TRANSFER_STATUS);
+    match action {
+        "RESUME" | "ACTIVE" => { map.remove(transfer_id); }
+        other => { map.insert(transfer_id.to_string(), other.to_string()); }
+    }
+}
+
 pub fn pending_approval_ids() -> Vec<String> {
     lock(&PENDING_APPROVAL).keys().cloned().collect()
 }
@@ -1247,6 +1257,30 @@ pub async fn send_file_to_android(
     let started = Instant::now();
 
     loop {
+        // Cooperative pause / cancel — the desktop UI writes these into
+        // ACTIVE_TRANSFER_STATUS via the `control_transfer` command, mirroring
+        // what the receive loop already honours.
+        loop {
+            let ctl = lock(&ACTIVE_TRANSFER_STATUS)
+                .get(&transfer_id)
+                .cloned()
+                .unwrap_or_default();
+            match ctl.as_str() {
+                "CANCEL" => {
+                    lock(&ACTIVE_TRANSFER_STATUS).remove(&transfer_id);
+                    update_transfer_status(&transfer_id, "CANCELLED", 0.0);
+                    emit("transfer-cancelled", json!({ "transfer_id": transfer_id.clone() }));
+                    return SendResult {
+                        transfer_id,
+                        success: false,
+                        error: Some("cancelled".into()),
+                    };
+                }
+                "PAUSE" => tokio::time::sleep(Duration::from_millis(150)).await,
+                _ => break,
+            }
+        }
+
         let n = match file.read(&mut buf).await {
             Ok(0) => break,
             Ok(n) => n,
@@ -1368,12 +1402,14 @@ impl ProgressFlusher {
     }
 }
 
+/// Throughput in **megabytes per second** — both UIs render `speed_mbps` with a
+/// "MB/s" label, so the field must carry MB/s, not megabits.
 fn mbps(bytes: u64, since: Instant) -> f64 {
     let secs = since.elapsed().as_secs_f64();
     if secs <= 0.0 {
         return 0.0;
     }
-    (bytes as f64 * 8.0) / (secs * 1024.0 * 1024.0)
+    (bytes as f64) / (secs * 1024.0 * 1024.0)
 }
 
 fn sanitize_filename(name: &str) -> String {

@@ -1,4 +1,5 @@
 import { Pause, Play, X, FileText, Image, Video, Music, Archive, Code, File } from 'lucide-react';
+import { fmtSize, fmtSpeed, fmtDuration, etaSeconds } from '../lib/format';
 
 export interface Transfer {
   id: string;
@@ -23,12 +24,6 @@ function FileIcon({ name }: { name: string }) {
   return <File size={20} />;
 }
 
-function fmtSize(bytes: number) {
-  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
-  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`;
-  return `${(bytes / 1e3).toFixed(0)} KB`;
-}
-
 interface Props {
   transfer: Transfer;
   onPause?: () => void;
@@ -39,6 +34,9 @@ interface Props {
 export function TransferCard({ transfer, onPause, onResume, onCancel }: Props) {
   const pct = Math.round(transfer.progress * 100);
   const isActive = transfer.status === 'transferring' || transfer.status === 'paused';
+  const eta = transfer.status === 'transferring'
+    ? etaSeconds(transfer.fileSize, transfer.progress, transfer.speedMbps)
+    : null;
 
   return (
     <div className="card transfer-card">
@@ -50,7 +48,7 @@ export function TransferCard({ transfer, onPause, onResume, onCancel }: Props) {
           <div>
             <div className="transfer-card__name">{transfer.fileName}</div>
             <div className="transfer-card__meta text-secondary">
-              {fmtSize(transfer.fileSize)} · {transfer.deviceName}
+              {fmtSize(transfer.fileSize)}{transfer.deviceName ? ` · ${transfer.deviceName}` : ''}
             </div>
           </div>
         </div>
@@ -75,7 +73,9 @@ export function TransferCard({ transfer, onPause, onResume, onCancel }: Props) {
               {fmtSize(transfer.fileSize * transfer.progress)} / {fmtSize(transfer.fileSize)}
             </span>
             <span className="text-secondary">
-              {transfer.speedMbps.toFixed(1)} MB/s · {transfer.secsRemaining}ث
+              {transfer.status === 'paused'
+                ? 'موقف مؤقتاً'
+                : `${fmtSpeed(transfer.speedMbps)} · ${fmtDuration(eta)}`}
             </span>
           </div>
           <div className="transfer-card__actions">

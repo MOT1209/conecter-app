@@ -2,17 +2,12 @@ import { useState } from 'react';
 import { Search, Filter, Trash2, ArrowUp, ArrowDown } from 'lucide-react';
 import { StatusBadge } from '../components/StatusBadge';
 import { Transfer } from '../components/TransferCard';
+import { fmtSize } from '../lib/format';
 
 interface Props { transfers: Transfer[]; onClear: () => void; }
 
 type Tab = 'all' | 'send' | 'receive';
 type FilterStatus = 'all' | 'completed' | 'failed' | 'cancelled';
-
-function fmtSize(b: number) {
-  if (b >= 1e9) return `${(b / 1e9).toFixed(1)} GB`;
-  if (b >= 1e6) return `${(b / 1e6).toFixed(1)} MB`;
-  return `${(b / 1e3).toFixed(0)} KB`;
-}
 
 export function HistoryScreen({ transfers, onClear }: Props) {
   const [tab, setTab] = useState<Tab>('all');
@@ -53,10 +48,10 @@ export function HistoryScreen({ transfers, onClear }: Props) {
       {/* Filters */}
       <div className="history-filters">
         <div style={{ position: 'relative', flex: 1 }}>
-          <Search size={16} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--color-text-secondary)' }} />
+          <Search size={16} style={{ position: 'absolute', insetInlineStart: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--color-text-secondary)' }} />
           <input
             className="input"
-            style={{ paddingLeft: 36 }}
+            style={{ paddingInlineStart: 36 }}
             placeholder="بحث في الملفات..."
             value={search}
             onChange={e => setSearch(e.target.value)}
@@ -97,7 +92,7 @@ export function HistoryScreen({ transfers, onClear }: Props) {
             <div key={t.id} className="history-table__row">
               <span className="history-table__name">{t.fileName}</span>
               <span className="text-secondary">{fmtSize(t.fileSize)}</span>
-              <span className="text-secondary">{t.deviceName}</span>
+              <span className="text-secondary">{t.deviceName || '—'}</span>
               <span>
                 {t.direction === 'send'
                   ? <><ArrowUp size={12} style={{ color: 'var(--color-primary)' }} /> إرسال</>
