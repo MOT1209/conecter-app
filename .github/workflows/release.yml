@@ -57,7 +57,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
@@ -85,7 +85,13 @@ jobs:
           fi
           # Gradle resolves storeFile with file(...) relative to the :app module dir,
           # so the keystore must live in android/app/.
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+          # tr strips any CR / whitespace a Windows-side `gh secret set` may have added.
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n \t' | base64 -d > android/app/release.keystore
+          if ! keytool -list -keystore android/app/release.keystore \
+              -storepass "$ANDROID_KEYSTORE_PASSWORD" >/dev/null 2>&1; then
+            echo "::error::Decoded keystore is not readable — check ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD."
+            exit 1
+          fi
           cat > android/keystore.properties <<EOF
           storeFile=release.keystore
           storePassword=${ANDROID_KEYSTORE_PASSWORD}
