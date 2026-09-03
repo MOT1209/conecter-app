@@ -47,6 +47,7 @@ function AppInner() {
   const [devices, setDevices] = useState<Device[]>([]);
   const [systemInfo, setSystemInfo] = useState<SystemInfoResult | null>(null);
   const [approvalQueue, setApprovalQueue] = useState<TransferRequest[]>([]);
+  const [booted, setBooted] = useState(false);
 
   // Toast is recreated on every render; keep a stable ref for event handlers so
   // the listeners are registered exactly once.
@@ -69,9 +70,9 @@ function AppInner() {
         progress: r.progress,
         speedMbps: 0,
         secsRemaining: 0,
-        deviceName: 'الجهاز',
+        deviceName: '',
       })));
-    } catch { /* server may not be ready yet */ }
+    } catch (e) { console.warn('[boot] snapshot not ready:', e); }
   }, []);
 
   const fetchDevices = useCallback(async () => {
@@ -86,7 +87,7 @@ function AppInner() {
         ip: d.ip,
         tcpPort: d.tcp_port,
       })));
-    } catch { /* server may not be ready yet */ }
+    } catch (e) { console.warn('[boot] snapshot not ready:', e); }
   }, []);
 
   // ── Boot: start the server, then load the initial snapshot once ─────────────
@@ -101,8 +102,7 @@ function AppInner() {
         invoke<SystemInfoResult>('get_system_info').then(setSystemInfo).catch(() => {});
       });
 
-    fetchTransfers();
-    fetchDevices();
+    Promise.allSettled([fetchTransfers(), fetchDevices()]).finally(() => setBooted(true));
   }, [fetchTransfers, fetchDevices]);
 
   // ── Live updates pushed from Rust — no polling ─────────────────────────────
@@ -138,7 +138,7 @@ function AppInner() {
           progress: p.progress,
           speedMbps: p.speed_mbps,
           secsRemaining: 0,
-          deviceName: idx >= 0 ? next[idx].deviceName : 'الجهاز',
+          deviceName: idx >= 0 ? next[idx].deviceName : '',
         };
         if (idx >= 0) next[idx] = { ...next[idx], ...row };
         else next.unshift(row);
@@ -209,6 +209,20 @@ function AppInner() {
     }
   }, []);
 
+  const controlTransfer = useCallback(async (transferId: string, action: 'PAUSE' | 'RESUME' | 'CANCEL') => {
+    // Optimistic: reflect the intent immediately, the backend confirms via events.
+    setTransfers(prev => prev.map(t =>
+      t.id === transferId
+        ? { ...t, status: action === 'PAUSE' ? 'paused' : action === 'RESUME' ? 'transferring' : t.status }
+        : t
+    ));
+    try {
+      await invoke('control_transfer', { transferId, action });
+    } catch (err) {
+      toastRef.current('تعذّر تنفيذ الأمر: ' + String(err), 'error');
+    }
+  }, []);
+
   const handleTheme = (t: Theme) => {
     setTheme(t);
     toast(t === 'dark' ? 'الوضع الداكن' : 'الوضع الفاتح', 'info');
@@ -229,6 +243,8 @@ function AppInner() {
             transfers={transfers}
             systemInfo={systemInfo}
             onRefresh={fetchTransfers}
+            onControlTransfer={controlTransfer}
+            loading={!booted}
           />
         )}
         {page === 'history' && (

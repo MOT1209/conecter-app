@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Upload, Download, FolderOpen, X, Send, Wifi, Clipboard } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { stat } from '@tauri-apps/plugin-fs';
 import QRCode from 'qrcode';
@@ -8,6 +9,7 @@ import { DeviceCard, Device } from '../components/DeviceCard';
 import { TransferCard, Transfer } from '../components/TransferCard';
 import { StatusBadge } from '../components/StatusBadge';
 import { useToast } from '../components/Toast';
+import { fmtSize } from '../lib/format';
 
 interface SystemInfo { ip: string; port: number; device_name: string; device_id: string; }
 
@@ -26,6 +28,8 @@ interface Props {
   transfers: Transfer[];
   systemInfo: SystemInfo | null;
   onRefresh: () => void;
+  onControlTransfer: (transferId: string, action: 'PAUSE' | 'RESUME' | 'CANCEL') => void;
+  loading?: boolean;
 }
 
 type DropState = 'empty' | 'hover' | 'filled' | 'error';
@@ -36,7 +40,7 @@ interface SelectedFile {
   size: number;
 }
 
-export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) {
+export function Dashboard({ devices, transfers, systemInfo, onRefresh, onControlTransfer, loading }: Props) {
   const { toast } = useToast();
   const [dropState, setDropState] = useState<DropState>('empty');
   const [selectedFiles, setSelectedFiles] = useState<SelectedFile[]>([]);
@@ -102,36 +106,52 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) 
     return () => document.removeEventListener('paste', handlePaste);
   }, [clipboardSyncEnabled, connectedDevices]);
 
+  // Resolve real filesystem paths into selectable files (shared by the picker
+  // and the native drag-and-drop handler).
+  const addPaths = useCallback(async (paths: string[]) => {
+    if (paths.length === 0) return;
+    const files: SelectedFile[] = [];
+    for (const p of paths) {
+      let size = 0;
+      try {
+        const meta = await stat(p);
+        if (meta.isDirectory) continue; // folders aren't sent
+        size = Number(meta.size);
+      } catch { /* size stays 0 if metadata fails */ }
+      files.push({ name: p.split(/[\\/]/).pop() ?? p, path: p, size });
+    }
+    if (files.length === 0) return;
+    setSelectedFiles(prev => [...prev, ...files]);
+    setDropState('filled');
+  }, []);
+
   // Open Tauri file picker (gets real filesystem paths)
   const pickFiles = useCallback(async () => {
     try {
-      const result = await openDialog({
-        multiple: true,
-        directory: false,
-      });
+      const result = await openDialog({ multiple: true, directory: false });
       if (!result) return;
-      const paths = Array.isArray(result) ? result : [result];
-      if (paths.length === 0) return;
-
-      const files: SelectedFile[] = [];
-      for (const p of paths) {
-        let size = 0;
-        try {
-          const meta = await stat(p);
-          size = Number(meta.size);
-        } catch { /* size stays 0 if metadata fails */ }
-        files.push({
-          name: p.split(/[\\/]/).pop() ?? p,
-          path: p,
-          size,
-        });
-      }
-      setSelectedFiles(prev => [...prev, ...files]);
-      setDropState('filled');
+      await addPaths(Array.isArray(result) ? result : [result]);
     } catch (e) {
       console.error('File picker error:', e);
+      toast('تعذّر فتح نافذة اختيار الملفات', 'error');
     }
-  }, []);
+  }, [addPaths, toast]);
+
+  // Native drag-and-drop — Tauri v2 exposes real paths here (the web DataTransfer
+  // API does not), so this is the only place drop can resolve a filesystem path.
+  useEffect(() => {
+    const unlisten = getCurrentWebview().onDragDropEvent(event => {
+      const p = event.payload;
+      if (p.type === 'over') {
+        setDropState(prev => (prev === 'filled' ? prev : 'hover'));
+      } else if (p.type === 'drop') {
+        void addPaths(p.paths);
+      } else {
+        setDropState(prev => (prev === 'hover' ? 'empty' : prev));
+      }
+    });
+    return () => { void unlisten.then(fn => fn()); };
+  }, [addPaths]);
 
   const removeFile = (idx: number) => {
     const next = selectedFiles.filter((_, i) => i !== idx);
@@ -220,11 +240,14 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) 
             </div>
             {systemInfo && (
               <>
-                <div className="qr-code-label">كود الاقتران</div>
+                <div className="qr-code-label">بصمة التحقق</div>
                 <div className="qr-code-value mono">
                   {fingerprint
                     ? `${fingerprint.slice(0, 4)}-${fingerprint.slice(4, 8)}`.toUpperCase()
                     : '••••-••••'}
+                </div>
+                <div className="qr-ip text-secondary" style={{ font: 'var(--type-body-sm)' }}>
+                  قارنها بما يظهر على هاتفك عند الاقتران
                 </div>
                 <div className="qr-ip text-secondary">
                   {systemInfo.ip}:{systemInfo.port}
@@ -242,10 +265,16 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) 
               انسخ نصاً على أي جهاز وسيتم مزامنته تلقائياً
             </p>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <div className={`toggle ${clipboardSyncEnabled ? 'toggle--on' : ''}`}
-                onClick={() => setClipboardSyncEnabled(!clipboardSyncEnabled)}>
-                <div className="toggle__thumb" />
-              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={clipboardSyncEnabled}
+                aria-label="مزامنة الحافظة"
+                className={`toggle ${clipboardSyncEnabled ? 'toggle--on' : ''}`}
+                onClick={() => setClipboardSyncEnabled(!clipboardSyncEnabled)}
+              >
+                <span className="toggle__thumb" />
+              </button>
               <span style={{ font: 'var(--type-body-sm)' }}>
                 {clipboardSyncEnabled ? 'مفعّل' : 'معطّل'}
               </span>
@@ -279,18 +308,14 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) 
         {/* Right Column */}
         <div className="dashboard__right">
           {/* Drop Zone / File Selection Area */}
+          {/* Drag-and-drop is wired via getCurrentWebview().onDragDropEvent above —
+              the web drag events can't see real paths under Tauri. */}
           <div
             className={`drop-zone drop-zone--${dropState}`}
-            onDragOver={e => { e.preventDefault(); if (dropState !== 'filled') setDropState('hover'); }}
-            onDragLeave={() => { if (dropState === 'hover') setDropState('empty'); }}
-            onDrop={e => {
-              e.preventDefault();
-              // With Tauri v2, drag-dropped files don't expose filesystem paths via web API.
-              // Guide user to use the file picker button instead.
-              toast('استخدم زر "اختيار ملفات" للوصول للمسار الحقيقي للملفات', 'info');
-              setDropState('empty');
-            }}
+            role="button"
+            tabIndex={0}
             onClick={() => dropState === 'empty' && pickFiles()}
+            onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && dropState === 'empty') { e.preventDefault(); pickFiles(); } }}
           >
             {dropState === 'empty' && (
               <div className="drop-zone__empty">
@@ -373,14 +398,33 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) 
           {activeTransfers.length > 0 && (
             <div>
               <div className="section-title">النقل الجاري</div>
-              {activeTransfers.map(t => <TransferCard key={t.id} transfer={t} />)}
+              {activeTransfers.map(t => (
+                <TransferCard
+                  key={t.id}
+                  transfer={t}
+                  onPause={() => onControlTransfer(t.id, 'PAUSE')}
+                  onResume={() => onControlTransfer(t.id, 'RESUME')}
+                  onCancel={() => onControlTransfer(t.id, 'CANCEL')}
+                />
+              ))}
             </div>
           )}
 
           {/* Recent Transfers */}
           <div>
             <div className="section-title">آخر عمليات النقل</div>
-            {recentTransfers.length === 0 ? (
+            {loading && recentTransfers.length === 0 ? (
+              <div className="transfers-table" aria-busy="true">
+                {[0, 1, 2].map(i => (
+                  <div key={i} className="transfers-table__row skeleton-row">
+                    <span className="skeleton" style={{ width: '40%' }} />
+                    <span className="skeleton" style={{ width: 56 }} />
+                    <span className="skeleton" style={{ width: 72 }} />
+                    <span className="skeleton" style={{ width: 64 }} />
+                  </div>
+                ))}
+              </div>
+            ) : recentTransfers.length === 0 ? (
               <div className="empty-state">
                 <div className="empty-state-title">لا توجد عمليات نقل بعد</div>
                 <div className="empty-state-desc">اختر ملفاً وجهازاً للبدء</div>
@@ -391,13 +435,9 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh }: Props) 
                   <div key={t.id} className="transfers-table__row">
                     <span className="transfers-table__name" title={t.fileName}>{t.fileName}</span>
                     <span className="transfers-table__size text-secondary">
-                      {t.fileSize >= 1e6
-                        ? `${(t.fileSize / 1e6).toFixed(1)} MB`
-                        : t.fileSize >= 1e3
-                          ? `${(t.fileSize / 1e3).toFixed(0)} KB`
-                          : `${t.fileSize} B`}
+                      {fmtSize(t.fileSize)}
                     </span>
-                    <span className="transfers-table__device text-secondary">{t.deviceName}</span>
+                    <span className="transfers-table__device text-secondary">{t.deviceName || '—'}</span>
                     <StatusBadge status={t.status as any} />
                   </div>
                 ))}

@@ -175,6 +175,13 @@ fn get_pending_approvals() -> Vec<String> {
     network::pending_approval_ids()
 }
 
+/// Pause / resume / cancel an in-flight transfer. `action` is one of
+/// "PAUSE", "RESUME", "CANCEL".
+#[tauri::command]
+fn control_transfer(transfer_id: String, action: String) {
+    network::control_transfer(&transfer_id, &action);
+}
+
 // ─── History & devices ────────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -307,6 +314,7 @@ pub fn run() {
             approve_transfer,
             deny_transfer,
             get_pending_approvals,
+            control_transfer,
             get_transfer_history,
             clear_transfer_history,
             get_connected_devices,

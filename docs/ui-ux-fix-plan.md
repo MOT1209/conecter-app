@@ -63,3 +63,17 @@
 
 ### 2026-09-03 — الدفعة 1 ✅
 RTL (`dir=rtl` + خصائص منطقية + عكس الشيفرون)، خطوط عربية offline عبر @fontsource (بناء ناجح، لا Google)، CSP نظيف، وسوم `index.html`، عنوان نافذة + حد أدنى للمقاس.
+
+### 2026-09-03 — الدفعتان 2 و3 ✅ (سطح المكتب)
+- **2.1** أمر `control_transfer` (PAUSE/RESUME/CANCEL) في Rust؛ حلقتا الإرسال والاستقبال تحترمانه؛ الأزرار موصولة في `TransferCard`.
+- **2.2** كل `toggle` صار `<button role="switch" aria-checked>` + دعم `disabled`.
+- **2.3** `toast-container` = `role="status" aria-live`، حدّ 3 إشعارات، زر إغلاق 32px بعنوان.
+- **2.4** السحب والإفلات موصول عبر `getCurrentWebview().onDragDropEvent` (مسارات حقيقية)، وأُزيلت الرسالة المضلِّلة؛ منطقة الإفلات صارت `role="button"` بلوحة مفاتيح.
+- **2.5** حالة `booted` + صفوف skeleton بدل وميض «لا عمليات»، و`console.warn` بدل `catch{}` صامت.
+- **2.6** `speed_mbps` صار MB/s فعلياً (كان megabit)، حساب ETA حقيقي، «—» بدل «0ث» واسم جهاز وهمي.
+- **3.1** `src/lib/format.ts` موحّد يستخدمه Dashboard/History/TransferCard.
+- **3.2** `--color-primary-10` → `--color-primary-soft`؛ `--color-error-hover` بدل `opacity:.88`.
+- **3.3** «بلوتوث» و«النقل عبر الإنترنت» صارا شارة «قيد التطوير» بدل toggle كاذب.
+- **3.4** «بصمة التحقق» موحّدة في Dashboard + Settings.
+
+تحقق: `tsc` ✅ · `vite build` ✅ · `cargo check` ✅ (تحذيرات قديمة فقط). لم يُشغَّل التطبيق فعلياً — يحتاج تجربة يدوية للنقل والـ RTL البصري.
