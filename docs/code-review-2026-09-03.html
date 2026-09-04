@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مراجعة كود Wasl — 2026-09-03</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --panel2:#1c2230; --border:#2a3140;
+    --text:#e6edf3; --muted:#9aa7b4; --accent:#58a6ff;
+    --high:#f85149; --med:#d29922; --low:#3fb950; --ok:#2ea043;
+    --code-bg:#0b0f16;
+  }
+  @media (prefers-color-scheme: light){
+    :root{
+      --bg:#f6f8fa; --panel:#ffffff; --panel2:#f0f3f6; --border:#d0d7de;
+      --text:#1f2328; --muted:#59636e; --accent:#0969da;
+      --high:#cf222e; --med:#9a6700; --low:#1a7f37; --ok:#1a7f37;
+      --code-bg:#f0f3f6;
+    }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:15px/1.7 -apple-system,"Segoe UI",Tahoma,Arial,sans-serif}
+  .wrap{max-width:960px;margin:0 auto;padding:32px 20px 80px}
+  h1{font-size:26px;margin:0 0 4px}
+  h2{font-size:19px;margin:40px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--border)}
+  h3{font-size:16px;margin:0 0 6px}
+  .sub{color:var(--muted);margin:0 0 24px}
+  a{color:var(--accent)}
+  code{background:var(--code-bg);padding:1px 5px;border-radius:4px;
+    font-family:"SF Mono",Consolas,monospace;font-size:.88em;direction:ltr;display:inline-block}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:20px 0}
+  .stat{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 16px}
+  .stat b{font-size:24px;display:block}
+  .stat span{color:var(--muted);font-size:13px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;
+    padding:16px 18px;margin:12px 0;border-inline-start:4px solid var(--border)}
+  .card.high{border-inline-start-color:var(--high)}
+  .card.med{border-inline-start-color:var(--med)}
+  .card.low{border-inline-start-color:var(--low)}
+  .badge{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:20px;
+    letter-spacing:.3px;vertical-align:middle;margin-inline-start:8px}
+  .badge.high{background:color-mix(in srgb,var(--high) 20%,transparent);color:var(--high)}
+  .badge.med{background:color-mix(in srgb,var(--med) 22%,transparent);color:var(--med)}
+  .badge.low{background:color-mix(in srgb,var(--low) 20%,transparent);color:var(--low)}
+  .meta{color:var(--muted);font-size:13px;margin:2px 0 10px}
+  .fix{background:var(--panel2);border-radius:8px;padding:10px 12px;margin-top:10px;font-size:14px}
+  .fix b{color:var(--ok)}
+  ul{margin:8px 0;padding-inline-start:22px}
+  li{margin:4px 0}
+  .pos li::marker{color:var(--ok)}
+  table{width:100%;border-collapse:collapse;margin:16px 0;font-size:14px}
+  th,td{border:1px solid var(--border);padding:8px 10px;text-align:right}
+  th{background:var(--panel2)}
+  .tag{font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>مراجعة كود مشروع Wasl</h1>
+  <p class="sub">تطبيق نقل ملفات بين الأجهزة عبر الشبكة المحلية · سطح مكتب (Tauri + Rust + React) و Android (Kotlin/Compose) · تاريخ المراجعة: 2026‑09‑03 · الفرع <code>main</code> عند <code>a8c5ca9</code></p>
+
+  <div class="grid">
+    <div class="stat"><b>3</b><span>مشاكل عالية</span></div>
+    <div class="stat"><b>8</b><span>مشاكل متوسطة</span></div>
+    <div class="stat"><b>7</b><span>تحسينات</span></div>
+    <div class="stat"><b>~4.7k</b><span>سطر مُراجَع</span></div>
+  </div>
+
+  <h2>الخلاصة</h2>
+  <p>البنية سليمة والنموذج الأمني مدروس: كل عملية نقل تتطلب موافقة صريحة من المستخدم، وقناة TLS مثبّتة بالبصمة (certificate pinning) في الاتجاهين، والمصادقة تعتمد توقيع Ed25519 يربط <code>challenge</code> بـ <code>device_id</code> لمنع إعادة التشغيل (replay). المشاكل الرئيسية ثلاث: <b>مخزن الثقة على سطح المكتب غير محفوظ على القرص</b> (يُفقد تثبيت المفتاح وقائمة الحظر عند كل إعادة تشغيل)، <b>قناة بيانات Android لا تتحقق من رمز الجلسة</b> على عكس نظيرتها في سطح المكتب، و<b>غياب تحقق من سلامة الملف كاملاً</b> على الطرفين. إضافةً إلى كمية ملحوظة من الكود غير المستخدم (وحدة <code>transfer_optimizer</code> بالكامل) وميزات غير مكتملة (مزامنة الحافظة على سطح المكتب).</p>
+
+  <h2>مشاكل عالية الأولوية</h2>
+
+  <div class="card high">
+    <h3>1. مخزن الثقة على سطح المكتب في الذاكرة فقط<span class="badge high">أمني</span></h3>
+    <p class="meta"><code>desktop/src-tauri/src/connection_manager.rs</code></p>
+    <p><code>ConnectionManager</code> يحفظ الأجهزة والمفاتيح العامة وحالة الثقة/الحظر في <code>HashMap</code> دون أي حفظ على القرص. النتائج عند إعادة تشغيل تطبيق سطح المكتب:</p>
+    <ul>
+      <li>تثبيت المفتاح على أساس الثقة عند أول اتصال (<code>bind_or_check_key</code>) يبدأ فارغاً — فجهاز معروف يستطيع تقديم مفتاح Ed25519 مختلف ويُقبل، وهو ما يصفه تعليق الكود نفسه بأنه «توقيع محاولة انتحال». التعليق يقول <em>«once set it may never change»</em> لكن عملياً يُنسى.</li>
+      <li>الأجهزة المحظورة (<code>set_device_blocked</code>) تعود غير محظورة.</li>
+      <li><code>is_trusted</code> يُفقد فيعود المستخدم لتأكيد كل جهاز.</li>
+    </ul>
+    <div class="fix"><b>الإصلاح:</b> خزّن جدول <code>devices</code> (المعرّف، الاسم، المفتاح العام، is_trusted، is_blocked) في قاعدة SQLite نفسها المستخدمة للسجلّ، وحمّله في <code>start_link_server</code> قبل قبول أي اتصال.</div>
+  </div>
+
+  <div class="card high">
+    <h3>2. قناة بيانات Android لا تتحقق من رمز الجلسة<span class="badge high">أمني</span></h3>
+    <p class="meta"><code>android/.../network/TcpReceiver.kt</code> مقابل <code>desktop/.../network.rs → handle_tcp_transfer</code></p>
+    <p>مستقبِل سطح المكتب يقرأ preamble من 72 بايت (<code>transfer_id</code> + <code>session_token</code>) ويرفض الاتصال إن لم يطابق الرمز جلسة العملية الموافَق عليها. أما مستقبِل Android فيقرأ 36 بايت فقط (<code>transfer_id</code>) ولا يتحقق من أي رمز جلسة. أي جهاز على نفس الشبكة يعرف <code>transfer_id</code> (وهو UUID يُرسَل عبر قناة التحكم) يستطيع فتح قناة البيانات وتسليم ملف نيابةً عن المرسل الحقيقي خلال نافذة السباق بين الموافقة واتصال المرسل.</p>
+    <div class="fix"><b>الإصلاح:</b> اجعل مُرسِل سطح المكتب (<code>send_file_to_android</code>) يكتب <code>transfer_id + session_token</code>، واجعل <code>TcpReceiver</code> يقرأ 72 بايت ويطابق الرمز مقابل الجلسة النشطة قبل الكتابة على القرص — تماثلاً مع اتجاه Android→Desktop الذي يفعل ذلك أصلاً.</div>
+  </div>
+
+  <div class="card high">
+    <h3>3. لا تحقق من سلامة الملف كاملاً ولا من الحجم المعلن<span class="badge high">سلامة البيانات</span></h3>
+    <p class="meta">مستقبِل سطح المكتب ومستقبِل Android</p>
+    <p>يُرسَل <code>checksum_sha256</code> للملف كاملاً في <code>TRANSFER_REQUEST</code> لكن لا أحد يتحقق منه بعد اكتمال النقل. المجاميع الاختبارية لكل chunk يحسبها المرسل نفسه، فهي تحمي من تلف النقل فقط لا من مرسل خبيث. كذلك <code>file_size</code> يُستخدَم للتقدّم فقط؛ لا شيء يمنع مرسِلاً من كتابة بايتات أكثر من المُعلَن (تجاوز مساحة القرص).</p>
+    <div class="fix"><b>الإصلاح:</b> احسب SHA‑256 تدريجياً أثناء الاستقبال وقارنه بقيمة الطلب عند الإغلاق (احذف الملف عند الفشل)، وأوقف الاستقبال فور تجاوز <code>total_received</code> قيمة <code>file_size</code>.</div>
+  </div>
+
+  <h2>مشاكل متوسطة</h2>
+
+  <div class="card med">
+    <h3>4. مصادقة Ed25519 المتبادلة نصف منفّذة<span class="badge med">أمني</span></h3>
+    <p class="meta"><code>android/.../network/SecureChannel.kt · DeviceLinkClient.performHandshake</code></p>
+    <p>يوقّع Android على تحدّي سطح المكتب، لكنه لا يتحقق أبداً من توقيع مضاد من سطح المكتب. <code>server_public_key</code> في <code>AUTH_CHALLENGE</code> وحقل <code>pk</code> في رمز QR غير مستخدَمين، ودالة <code>SecureChannel.verify</code> كود ميت. الاعتماد كله على تثبيت شهادة TLS (وهو كافٍ عملياً، لكن التصميم يوحي بمصادقة توقيع مزدوجة غير مكتملة).</p>
+    <div class="fix"><b>الإصلاح:</b> إمّا أن يتحقق Android من توقيع سطح المكتب على التحدّي مقابل المفتاح في QR، أو تُحذف الحقول والكود غير المستخدمين لتوضيح أن التثبيت هو مرساة الثقة.</div>
+  </div>
+
+  <div class="card med">
+    <h3>5. كود غير مستخدَم بحجم كبير<span class="badge med">صيانة</span></h3>
+    <p class="meta"><code>desktop/src-tauri/src/transfer_optimizer.rs</code> · أجزاء من <code>connection_manager.rs</code></p>
+    <p>وحدة <code>transfer_optimizer</code> بالكامل (~220 سطر: <code>AdaptiveChunker</code>، <code>enqueue/dequeue</code>، إزالة التكرار) لا يستدعيها مسار النقل الفعلي — الذي يستخدم buffer ثابتاً 1MB في <code>network.rs</code>. ثلاثة أوامر Tauri فقط موصولة بها ولا شيء يملأ الطابور. كذلك <code>on_disconnect</code>، <code>ReconnectConfig</code>، <code>RetryState</code>، <code>ConnectionEvent</code> في <code>connection_manager</code> غير مستخدمة.</p>
+    <div class="fix"><b>الإصلاح:</b> احذف ما لا يُستخدَم، أو اربط <code>AdaptiveChunker</code> فعلياً بحلقة الإرسال إن كان التحجيم التكيّفي مطلوباً. الكود الميت يُخفي النية ويُضخّم سطح المراجعة.</div>
+  </div>
+
+  <div class="card med">
+    <h3>6. مزامنة الحافظة على سطح المكتب غير وظيفية<span class="badge med">ميزة ناقصة</span></h3>
+    <p class="meta"><code>desktop/src-tauri/src/clipboard_sync.rs · network.rs → handle_clipboard_sync</code></p>
+    <p><code>handle_clipboard_sync</code> يتحقق من المحتوى ويُطلق حدثاً للواجهة فقط — لا يكتب شيئاً إلى حافظة النظام. ولا يوجد مراقب للحافظة المحلية لدفع تغييراتها إلى الهاتف. <code>set_clipboard_auto_sync</code> يبدّل علماً لا يقرأه أي كود.</p>
+    <div class="fix"><b>الإصلاح:</b> استخدم <code>tauri-plugin-clipboard-manager</code> للكتابة إلى الحافظة عند الاستقبال، وأضف مؤقّت poll أو مستمعاً لدفع التغييرات المحلية عندما يكون <code>auto_sync</code> مفعّلاً.</div>
+  </div>
+
+  <div class="card med">
+    <h3>7. <code>getDeviceId()</code> غير مستقر عند غياب ANDROID_ID<span class="badge med">صحّة</span></h3>
+    <p class="meta"><code>android/.../network/DeviceLinkClient.kt:131</code></p>
+    <p>عند كون <code>Settings.Secure.ANDROID_ID</code> فارغاً تُولَّد <code>UUID.randomUUID()</code> جديدة في كل استدعاء. الدالة تُستدعى في المصافحة ونبضات القلب والحافظة، فينتهي الأمر بنبضات تحمل <code>device_id</code> مختلفاً عن جلسة المصادقة ⇒ رفض <code>SESSION_INVALID</code>. نادر لكنه حقيقي.</p>
+    <div class="fix"><b>الإصلاح:</b> احسب المعرّف مرة واحدة واحفظه في <code>SharedPreferences</code>، مع fallback ثابت لا يتغير.</div>
+  </div>
+
+  <div class="card med">
+    <h3>8. تحليل JSON هشّ في معالج رسائل التحكم<span class="badge med">صحّة</span></h3>
+    <p class="meta"><code>android/.../network/DeviceLinkClient.kt:261</code></p>
+    <p>يستخدم <code>json["..."].toString().replace("\"","")</code> لاستخراج القيم. لمحتوى الحافظة والروابط هذا يفسد أي نص يحوي علامة اقتباس ولا يفكّ الهروب (<code>\n</code>, <code>\t</code>, <code>\uXXXX</code>). كذلك في الاتجاه المعاكس (سطح المكتب) بعض الحقول تُبنى بـ <code>format!</code> بدل تسلسل JSON آمن.</p>
+    <div class="fix"><b>الإصلاح:</b> استخدم <code>jsonObject["field"]?.jsonPrimitive?.content</code> دائماً — وهو مُستخدَم فعلاً في <code>performHandshake</code> بشكل صحيح، فالنمط موجود.</div>
+  </div>
+
+  <div class="card med">
+    <h3>9. وحدة السرعة غير متسقة بين التطبيقين<span class="badge med">واجهة</span></h3>
+    <p class="meta"><code>Android: DeviceLinkClient.kt:539 · TcpReceiver.kt:145</code> مقابل <code>desktop: network.rs → mbps()</code></p>
+    <p>Android يحسب <code>(bytes * 8.0) / (sec * 1024 * 1024)</code> أي ميغابت/ث، بينما سطح المكتب يحسب ميغابايت/ث وتعليقه يؤكد أن الحقل يجب أن يحمل MB/s (وكلا الواجهتين تعرضان اللاحقة «MB/s»). النتيجة: الهاتف يعرض سرعة أكبر 8× من سطح المكتب لنفس النقل.</p>
+    <div class="fix"><b>الإصلاح:</b> وحّد على ميغابايت/ث في Android (احذف <code>* 8.0</code>).</div>
+  </div>
+
+  <div class="card med">
+    <h3>10. لا خدمة foreground للنقل على Android<span class="badge med">موثوقية</span></h3>
+    <p class="meta"><code>AndroidManifest.xml</code> — لا <code>FOREGROUND_SERVICE</code> ولا <code>Service</code></p>
+    <p>خوادم TLS وعمليات النقل تعمل داخل <code>CoroutineScope</code> عادي مربوط بدورة حياة التطبيق. النقل الكبير يُقتل عند إطفاء الشاشة أو خروج التطبيق للخلفية.</p>
+    <div class="fix"><b>الإصلاح:</b> شغّل الاستقبال/الإرسال داخل <code>ForegroundService</code> مع إشعار تقدّم أثناء وجود نقل نشط.</div>
+  </div>
+
+  <div class="card med">
+    <h3>11. <code>allowBackup="true"</code> يُدرج المفاتيح الخاصة في النسخ السحابي<span class="badge med">أمني</span></h3>
+    <p class="meta"><code>AndroidManifest.xml:29</code> · <code>res/xml/backup_rules.xml</code> (فارغ)</p>
+    <p>مفتاح الهوية <code>identity_ed25519.key</code> و <code>receiver_tls.p12</code> في <code>filesDir</code> يدخلان Auto Backup إلى Google Drive.</p>
+    <div class="fix"><b>الإصلاح:</b> <code>allowBackup="false"</code>، أو استبعاد <code>files/identity_ed25519.key</code> و <code>files/receiver_tls.p12</code> في قواعد النسخ صراحةً. والأفضل: نقل المفتاح إلى Android Keystore.</div>
+  </div>
+
+  <h2>تحسينات (أولوية منخفضة)</h2>
+  <div class="card low">
+    <ul>
+      <li><b>DiscoveryManager بلا MulticastLock:</b> صلاحية <code>CHANGE_WIFI_MULTICAST_STATE</code> معلَنة لكن الكود لا يستحوذ على <code>WifiManager.MulticastLock</code> — اكتشاف mDNS/NSD يفشل على كثير من الأجهزة. كذلك <code>resolveService</code> المتزامن قد يرمي «listener already in use».</li>
+      <li><b><code>resolve_unique_path</code> (سطح المكتب):</b> <code>OpenOptions</code> بلا <code>truncate</code> ولا <code>create_new</code> ⇒ TOCTOU بين <code>exists()</code> والفتح قد يترك بايتات قديمة. استخدم <code>create_new(true)</code> ضمن حلقة.</li>
+      <li><b>لا حدّ لمحاولات المصادقة</b> على منفذ التحكم (DoS خفيف)؛ و <code>heartbeat_timeout_secs</code> معرّف لكن لا يُفرَض ⇒ اتصالات نصف‑مفتوحة تبقى في <code>CONNECTED_ANDROIDS</code>.</li>
+      <li><b>Tokio runtime مكرّر:</b> <code>run_control_server</code> و <code>run_tcp_receiver_server</code> ينشئ كلٌّ منهما runtime كاملاً في thread منفصل؛ وعند فشل <code>bind</code> يخرج الـthread بصمت بلا إعادة محاولة.</li>
+      <li><b>CI:</b> وظيفة <code>desktop</code> في <code>release.yml</code> لا تحقن إصدار الوسم في <code>tauri.conf.json</code>؛ اسم الملف يأتي من الوسم بينما إصدار التطبيق داخلياً من الملف ⇒ عدم تطابق. <code>scripts/bump-version.mjs</code> غير مُستدعى.</li>
+      <li><b><code>android.permission.NSD_DISCOVERY</code></b> ليست صلاحية Android قياسية (NSD لا يحتاج صلاحية) — إزالتها أنظف.</li>
+      <li><b><code>DatabaseHelper.onUpgrade</code></b> يُسقط كل الجداول (فقدان بيانات) — مقبول للإصدار 1، لكن ضع migration حقيقية قبل رفع <code>DATABASE_VERSION</code>. و <code>insertDevice</code> تخزّن <code>public_key=""</code> و <code>is_trusted=1</code> افتراضياً لسطح المكتب.</li>
+    </ul>
+  </div>
+
+  <h2>نقاط القوة</h2>
+  <ul class="pos">
+    <li>كل نقل محكوم بموافقة صريحة — لا شيء يُكتب على القرص قبل ضغط المستخدم «قبول»، والمهلة تُحتسب رفضاً.</li>
+    <li>تثبيت شهادة TLS في الاتجاهين مع مقارنة بصمة بزمن ثابت (<code>constant_time_eq</code>).</li>
+    <li>توقيع المصادقة يغطّي <code>challenge:device_id</code> معاً فلا يُعاد استخدام توقيع ملتقَط تحت هوية أخرى.</li>
+    <li>حواجز path traversal على الطرفين (<code>sanitize_filename</code> + <code>normalise_path</code> + فحص <code>starts_with</code>).</li>
+    <li>تقييد كتابة التقدّم (<code>ProgressFlusher</code> / <code>DB_FLUSH_INTERVAL_MS</code>) يحمي ذاكرة الفلاش ويرفع الإنتاجية.</li>
+    <li>التعافي من قفل mutex «مسموم» بدل إسقاط كل النقل (<code>error::lock</code>).</li>
+    <li>بثّ mDNS مجهول الهوية — لا يُسرَّب اسم الجهاز قبل مصادقة القناة.</li>
+    <li>الواجهة تعتمد أحداثاً مدفوعة من Rust بدل polling، مع تنظيف صحيح للمستمعين.</li>
+  </ul>
+
+  <h2>أولوية المعالجة المقترحة</h2>
+  <table>
+    <tr><th>#</th><th>البند</th><th>الجهد</th></tr>
+    <tr><td>1</td><td>حفظ مخزن الثقة على القرص (SQLite)</td><td>متوسط</td></tr>
+    <tr><td>2</td><td>رمز جلسة في preamble قناة بيانات Android</td><td>صغير</td></tr>
+    <tr><td>3</td><td>تحقق SHA‑256 للملف كاملاً + حدّ الحجم</td><td>صغير</td></tr>
+    <tr><td>7</td><td>تثبيت <code>getDeviceId()</code></td><td>صغير</td></tr>
+    <tr><td>9</td><td>توحيد وحدة السرعة</td><td>صغير</td></tr>
+    <tr><td>5</td><td>حذف <code>transfer_optimizer</code> أو ربطه</td><td>صغير</td></tr>
+    <tr><td>10</td><td>ForegroundService للنقل</td><td>متوسط</td></tr>
+    <tr><td>6</td><td>إكمال مزامنة الحافظة على سطح المكتب</td><td>متوسط</td></tr>
+  </table>
+
+  <p class="tag">أُنشئ هذا التقرير بمراجعة يدوية لملفات المصدر في <code>desktop/src</code>، <code>desktop/src-tauri/src</code>، <code>android/app/src/main</code>، و <code>.github/workflows</code>. لم يُبنَ المشروع أو يُشغَّل كجزء من المراجعة.</p>
+
+</div>
+</body>
+</html>

@@ -16,13 +16,20 @@ private const val TAG = "TcpReceiver"
 private const val TCP_PORT = 50322
 private const val CHUNK_SIZE_LIMIT = 4 * 1024 * 1024 // 4 MB guard
 
+/** Metadata for a transfer the user approved on the control channel. */
+data class ApprovedIncoming(
+    val fileName: String,
+    val fileSize: Long,
+    val checksum: String,
+)
+
 /**
  * Transfers the user approved on the control channel, keyed by transfer id.
  * The data channel writes nothing to disk for an id that is not in here — the
  * old code accepted every inbound connection unconditionally.
  */
 internal val approvedIncomingTransfers =
-    java.util.concurrent.ConcurrentHashMap<String, String>()
+    java.util.concurrent.ConcurrentHashMap<String, ApprovedIncoming>()
 
 class TcpReceiver(
     private val context: Context,
@@ -90,8 +97,8 @@ class TcpReceiver(
             }
 
             // ── The user must have approved this transfer already ─────────────
-            val approvedName = approvedIncomingTransfers.remove(transferId)
-            if (approvedName == null) {
+            val approved = approvedIncomingTransfers.remove(transferId)
+            if (approved == null) {
                 Log.e(TAG, "[SECURITY] رُفض نقل غير موافَق عليه: $transferId")
                 return@withContext
             }
@@ -99,9 +106,13 @@ class TcpReceiver(
 
             // ── Prepare output file ───────────────────────────────────────────
             val downloadsDir = File(context.getExternalFilesDir(null), "Wasl").also { it.mkdirs() }
-            val originalName = pendingTransferNames.remove(transferId) ?: approvedName
+            val originalName = pendingTransferNames.remove(transferId) ?: approved.fileName
             val tempFile = File(downloadsDir, "incoming_$transferId.tmp")
             val fos = FileOutputStream(tempFile)
+
+            // Whole-file digest — per-chunk checksums come from the sender, so the
+            // file is verified against the hash from the offer before it is kept.
+            val wholeFile = MessageDigest.getInstance("SHA-256")
 
             var totalReceived = 0L
             var chunkIndex = 0
@@ -146,11 +157,20 @@ class TcpReceiver(
                 }
 
                 fos.write(data)
+                wholeFile.update(data)
                 totalReceived += dataLen
                 chunkIndex++
 
+                // A sender must not exceed the size declared in its offer.
+                if (approved.fileSize in 1..Long.MAX_VALUE && totalReceived > approved.fileSize) {
+                    Log.e(TAG, "[SECURITY] $transferId تجاوز الحجم المعلن — إجهاض")
+                    fos.close(); tempFile.delete()
+                    _incomingTransfer.value = _incomingTransfer.value?.copy(status = "FAILED")
+                    return@withContext
+                }
+
                 val elapsed = (System.currentTimeMillis() - startTime) / 1000.0
-                val speed = if (elapsed > 0) (totalReceived * 8.0) / (elapsed * 1024 * 1024) else 0.0
+                val speed = if (elapsed > 0) totalReceived / (elapsed * 1024 * 1024) else 0.0
 
                 _incomingTransfer.value = _incomingTransfer.value?.copy(
                     bytesTransferred = totalReceived,
@@ -159,6 +179,17 @@ class TcpReceiver(
             }
 
             fos.close()
+
+            // Verify the whole file against the hash the sender committed to.
+            if (approved.checksum.isNotBlank()) {
+                val actual = wholeFile.digest().joinToString("") { "%02x".format(it) }
+                if (!actual.equals(approved.checksum, ignoreCase = true)) {
+                    Log.e(TAG, "[SECURITY] $transferId فشل التحقق من سلامة الملف — حذف")
+                    tempFile.delete()
+                    _incomingTransfer.value = _incomingTransfer.value?.copy(status = "FAILED")
+                    return@withContext
+                }
+            }
 
             // Rename temp file using original filename (or fallback to transferId)
             val finalFile = resolveUniquePath(downloadsDir, originalName.ifBlank { "received_$transferId" })

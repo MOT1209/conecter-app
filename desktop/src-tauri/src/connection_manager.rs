@@ -18,6 +18,7 @@ pub enum TransportType {
     InternetRelay,
 }
 
+#[allow(dead_code)]
 impl TransportType {
     pub fn display_name(&self) -> &str {
         match self {
@@ -343,6 +344,7 @@ impl ConnectionManager {
             .unwrap_or(false)
     }
 
+    #[allow(dead_code)]
     pub fn is_trusted(&self, device_id: &str) -> bool {
         lock(&self.devices)
             .get(device_id)

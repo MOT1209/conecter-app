@@ -17,6 +17,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -33,7 +35,9 @@ data class IncomingRequest(
     val transferId: String,
     val fileName: String,
     val fileSize: Long,
-    val deviceName: String
+    val deviceName: String,
+    /** Whole-file SHA-256 from the offer, verified once the file is received. */
+    val checksumSha256: String = ""
 )
 
 @Serializable
@@ -77,6 +81,9 @@ class DeviceLinkClient(
 
     /** Session token issued by the desktop at AUTH_OK; every command carries it. */
     @Volatile private var sessionToken: String? = null
+
+    /** Desktop's Ed25519 public key, verified during the last handshake. */
+    @Volatile private var verifiedServerKey: String? = null
 
     private var client: HttpClient? = null
 
@@ -128,13 +135,25 @@ class DeviceLinkClient(
     private val _pendingIncomingRequest = MutableStateFlow<IncomingRequest?>(null)
     val pendingIncomingRequest: StateFlow<IncomingRequest?> = _pendingIncomingRequest
 
-    private fun getDeviceId(): String {
-        val androidId = android.provider.Settings.Secure.getString(
-            context.contentResolver,
-            android.provider.Settings.Secure.ANDROID_ID
-        ) ?: UUID.randomUUID().toString()
-        return "android_${androidId.take(8)}"
+    /**
+     * Stable per-install device id. Computed once and persisted: ANDROID_ID can
+     * be null, and the old code generated a fresh random id on every call, so
+     * heartbeats could carry a different id than the authenticated session.
+     */
+    private val deviceId: String by lazy {
+        val prefs = context.getSharedPreferences("devicelink_identity", Context.MODE_PRIVATE)
+        prefs.getString("device_id", null) ?: run {
+            val androidId = android.provider.Settings.Secure.getString(
+                context.contentResolver,
+                android.provider.Settings.Secure.ANDROID_ID
+            )?.takeIf { it.isNotBlank() && it != "9774d56d682e549c" }
+            val id = "android_${(androidId ?: UUID.randomUUID().toString().replace("-", "")).take(8)}"
+            prefs.edit().putString("device_id", id).apply()
+            id
+        }
     }
+
+    private fun getDeviceId(): String = deviceId
 
     /**
      * Connect to the desktop over TLS and authenticate with Ed25519 before
@@ -176,7 +195,7 @@ class DeviceLinkClient(
 
                     _isConnected.value = true
                     _authError.value = null
-                    dbHelper.insertDevice(deviceId, deviceName, "WINDOWS", "")
+                    dbHelper.insertDevice(deviceId, deviceName, "WINDOWS", verifiedServerKey ?: "", isTrusted = false)
                     Log.d(tag, "Authenticated WebSocket connection established")
 
                     startHeartbeat()
@@ -221,6 +240,33 @@ class DeviceLinkClient(
         if (challengeJson["type"]?.jsonPrimitive?.content != "AUTH_CHALLENGE") return false
         val challenge = challengeJson["challenge"]?.jsonPrimitive?.content ?: return false
 
+        // ── Authenticate the desktop back to us ──────────────────────────────
+        // The TLS certificate is already pinned from the QR code; on top of that
+        // the desktop must prove possession of its Ed25519 key by signing the
+        // challenge, and that key is trust-on-first-use pinned per fingerprint.
+        val serverKey = challengeJson["server_public_key"]?.jsonPrimitive?.contentOrNull
+        val serverSig = challengeJson["server_signature"]?.jsonPrimitive?.contentOrNull
+        if (serverKey.isNullOrBlank() || serverSig.isNullOrBlank() ||
+            !SecureChannel.verify(serverKey, challenge.toByteArray(), serverSig)
+        ) {
+            Log.e(tag, "الكمبيوتر لم يثبت هويته بتوقيع صالح")
+            _authError.value = "تعذّر التحقق من هوية الكمبيوتر"
+            return false
+        }
+        verifiedServerKey = serverKey
+        val fp = pinnedFingerprint
+        if (fp != null) {
+            val prefs = context.getSharedPreferences("devicelink_identity", Context.MODE_PRIVATE)
+            val known = prefs.getString("server_key_$fp", null)
+            if (known == null) {
+                prefs.edit().putString("server_key_$fp", serverKey).apply()
+            } else if (known != serverKey) {
+                Log.e(tag, "مفتاح الكمبيوتر تغيّر لنفس الشهادة — احتمال انتحال")
+                _authError.value = "تغيّر مفتاح الكمبيوتر — أعد الإقران"
+                return false
+            }
+        }
+
         val deviceId = getDeviceId()
         val signature = SecureChannel.sign(context, "$challenge:$deviceId".toByteArray())
 
@@ -264,7 +310,7 @@ class DeviceLinkClient(
         Log.d(tag, "Received control message: $messageText")
         try {
             val json = Json.parseToJsonElement(messageText)
-            val type = json.jsonObject["type"]?.toString()?.replace("\"", "")
+            val type = json.jsonObject["type"]?.jsonPrimitive?.contentOrNull
             val payload = json.jsonObject["payload"]?.jsonObject
 
             if (type == "TRANSFER_REQUEST" && payload != null) {
@@ -275,17 +321,20 @@ class DeviceLinkClient(
                 val file = payload["files"]?.jsonArray?.firstOrNull()?.jsonObject
                 val fileName = file?.get("file_name")?.jsonPrimitive?.content ?: "ملف"
                 val fileSize = file?.get("file_size")?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+                val checksum = file?.get("checksum_sha256")?.jsonPrimitive?.content ?: ""
                 val senderName = payload["sender_device_name"]?.jsonPrimitive?.content ?: "الكمبيوتر"
 
                 _pendingIncomingRequest.value = IncomingRequest(
                     transferId = transferId,
                     fileName = fileName,
                     fileSize = fileSize,
-                    deviceName = senderName
+                    deviceName = senderName,
+                    checksumSha256 = checksum
                 )
+                scheduleOfferTimeout(transferId)
             } else if (type == "TRANSFER_RESPONSE" && payload != null) {
-                val accepted = payload["accepted"]?.toString()?.toBoolean() ?: false
-                val transferId = payload["transfer_id"]?.toString()?.replace("\"", "") ?: ""
+                val accepted = payload["accepted"]?.jsonPrimitive?.booleanOrNull ?: false
+                val transferId = payload["transfer_id"]?.jsonPrimitive?.contentOrNull ?: ""
                 if (accepted) {
                     Log.d(tag, "Transfer accepted, starting TCP Stream...")
                     val transferDetails = dbHelper.getTransferHistory().find { it["id"] == transferId }
@@ -297,7 +346,7 @@ class DeviceLinkClient(
                     _currentTransfer.value = _currentTransfer.value?.copy(status = "REJECTED")
                 }
             } else if (type == "TRANSFER_CONTROL" && payload != null) {
-                val action = payload["action"]?.toString()?.replace("\"", "")
+                val action = payload["action"]?.jsonPrimitive?.contentOrNull
                 if (action == "PAUSE") {
                     isPaused = true
                     _currentTransfer.value = _currentTransfer.value?.copy(status = "PAUSED")
@@ -323,11 +372,11 @@ class DeviceLinkClient(
                 _authError.value = "رفض الكمبيوتر هذا الجهاز — تحقق من الإقران"
                 _isConnected.value = false
             } else if (type == "CLIPBOARD_SYNC") {
-                val content = payload?.get("content")?.toString()?.replace("\"", "") ?: ""
+                val content = payload?.get("content")?.jsonPrimitive?.contentOrNull ?: ""
                 Log.d(tag, "Clipboard received: ${content.take(50)}...")
                 _lastReceivedClipboard.value = content
             } else if (type == "LINK_SHARE") {
-                val url = payload?.get("url")?.toString()?.replace("\"", "") ?: ""
+                val url = payload?.get("url")?.jsonPrimitive?.contentOrNull ?: ""
                 Log.d(tag, "Link received: $url")
                 _lastReceivedLink.value = url
             }
@@ -540,7 +589,8 @@ class DeviceLinkClient(
 
                     val now = System.currentTimeMillis()
                     val elapsedSec = (now - startTime) / 1000.0
-                    val speedMbps = if (elapsedSec > 0) (totalBytesSent * 8.0) / (elapsedSec * 1024 * 1024) else 0.0
+                    // Megabytes/sec — both UIs label this field "MB/s".
+                    val speedMbps = if (elapsedSec > 0) totalBytesSent / (elapsedSec * 1024 * 1024) else 0.0
                     val progress = totalBytesSent.toDouble() / fileSize
 
                     _currentTransfer.value = _currentTransfer.value?.copy(
@@ -587,13 +637,28 @@ class DeviceLinkClient(
      * Answer an inbound file offer. Only an accepted transfer id is registered
      * with the receiver, so a rejected (or ignored) offer can never write a file.
      */
+    /**
+     * A file offer left unanswered is a rejection: the desktop stops waiting
+     * after 30s, so auto-reject here too instead of leaving the dialog up.
+     */
+    private fun scheduleOfferTimeout(transferId: String) {
+        coroutineScope.launch {
+            delay(30_000)
+            if (_pendingIncomingRequest.value?.transferId == transferId) {
+                Log.d(tag, "Offer $transferId timed out — auto-rejecting")
+                respondToIncomingRequest(transferId, false)
+            }
+        }
+    }
+
     fun respondToIncomingRequest(transferId: String, accept: Boolean) {
         val request = _pendingIncomingRequest.value
         if (request?.transferId != transferId) return
         _pendingIncomingRequest.value = null
 
         if (accept) {
-            approvedIncomingTransfers[transferId] = request.fileName
+            approvedIncomingTransfers[transferId] =
+                ApprovedIncoming(request.fileName, request.fileSize, request.checksumSha256)
         }
 
         val response = buildJsonObject {

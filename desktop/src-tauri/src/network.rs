@@ -80,7 +80,7 @@ pub struct AndroidDevice {
 struct PendingTransferMeta {
     file_name: String,
     file_size: u64,
-    #[allow(dead_code)]
+    /// Whole-file SHA-256 from the transfer request, verified on completion.
     checksum: String,
     /// Session token that is allowed to open the data channel for this transfer.
     session_token: String,
@@ -439,10 +439,13 @@ async fn handle_control_connection(tls: TlsServerStream, peer_ip: String) {
             return;
         }
     };
+    // Sign the challenge so the phone can authenticate us in return: the TLS
+    // pin proves the certificate, this proves possession of the Ed25519 key.
     let hello = json!({
         "type": "AUTH_CHALLENGE",
         "challenge": challenge,
         "server_public_key": security::public_key_hex().unwrap_or_default(),
+        "server_signature": security::sign(challenge.as_bytes()).unwrap_or_default(),
     });
     if write.send(Message::Text(hello.to_string())).await.is_err() {
         return;
@@ -938,6 +941,10 @@ async fn handle_tcp_transfer(mut socket: TlsServerStream) {
     let mut header = [0u8; 8];
     let mut flush = ProgressFlusher::new();
     let started = Instant::now();
+    // Whole-file digest — the per-chunk checksums are computed by the sender and
+    // only guard transport corruption, so verify the file against the hash from
+    // the transfer request before declaring success.
+    let mut whole_file = ring::digest::Context::new(&ring::digest::SHA256);
 
     loop {
         {
@@ -1003,8 +1010,22 @@ async fn handle_tcp_transfer(mut socket: TlsServerStream) {
             fail_transfer(&transfer_id, &safe_name);
             return;
         }
+        whole_file.update(&data_buf);
 
         total_received += data_len as u64;
+
+        // A sender must not exceed the size it declared in the request.
+        if file_size > 0 && total_received > file_size {
+            eprintln!("[TCP] {transfer_id}: received {total_received} > declared {file_size} — aborting");
+            let _ = std::fs::remove_file(&file_path);
+            fail_transfer(&transfer_id, &safe_name);
+            emit(
+                "security-alert",
+                json!({ "message": "الملف الوارد تجاوز الحجم المعلن — تم الرفض" }),
+            );
+            return;
+        }
+
         let progress = if file_size > 0 {
             (total_received as f64 / file_size as f64).min(1.0)
         } else {
@@ -1030,6 +1051,22 @@ async fn handle_tcp_transfer(mut socket: TlsServerStream) {
     }
 
     let _ = file.flush();
+
+    // Verify the whole file against the hash the sender committed to up front.
+    if !meta.checksum.is_empty() {
+        let actual = hex::encode(whole_file.finish().as_ref());
+        if !actual.eq_ignore_ascii_case(&meta.checksum) {
+            eprintln!("[TCP] {transfer_id}: whole-file checksum mismatch — discarding");
+            let _ = std::fs::remove_file(&file_path);
+            fail_transfer(&transfer_id, &safe_name);
+            emit(
+                "security-alert",
+                json!({ "message": "فشل التحقق من سلامة الملف الوارد — تم حذفه" }),
+            );
+            return;
+        }
+    }
+
     let final_size = file_path
         .metadata()
         .map(|m| m.len())
