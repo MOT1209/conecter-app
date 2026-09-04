@@ -71,15 +71,23 @@ class TcpReceiver(
         try {
             val ins = socket.getInputStream()
 
-            // ── Read transfer_id (36 ASCII bytes) ────────────────────────────
-            val idBuf = ByteArray(36)
+            // ── Read preamble: transfer_id (36) + session token (36) ─────────
+            val preamble = ByteArray(72)
             var read = 0
-            while (read < 36) {
-                val n = ins.read(idBuf, read, 36 - read)
-                if (n < 0) { Log.e(TAG, "EOF reading transfer_id"); return@withContext }
+            while (read < 72) {
+                val n = ins.read(preamble, read, 72 - read)
+                if (n < 0) { Log.e(TAG, "EOF reading preamble"); return@withContext }
                 read += n
             }
-            val transferId = String(idBuf, Charsets.US_ASCII)
+            val transferId = String(preamble, 0, 36, Charsets.US_ASCII)
+            val token = String(preamble, 36, 36, Charsets.US_ASCII)
+
+            // ── The token must match our live control session ────────────────
+            val expected = SessionRegistry.token
+            if (expected == null || token != expected) {
+                Log.e(TAG, "[SECURITY] رُفض نقل برمز جلسة غير مطابق: $transferId")
+                return@withContext
+            }
 
             // ── The user must have approved this transfer already ─────────────
             val approvedName = approvedIncomingTransfers.remove(transferId)

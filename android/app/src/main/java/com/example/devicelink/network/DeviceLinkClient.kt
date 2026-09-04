@@ -195,6 +195,7 @@ class DeviceLinkClient(
                 _isConnected.value = false
                 wsSession = null
                 sessionToken = null
+                SessionRegistry.token = null
                 stopHeartbeat()
             }
         }
@@ -250,6 +251,7 @@ class DeviceLinkClient(
         }
 
         sessionToken = reply["session_token"]?.jsonPrimitive?.content
+        SessionRegistry.token = sessionToken
         Log.d(tag, "Authenticated with $ip")
         return sessionToken != null
     }
@@ -313,6 +315,7 @@ class DeviceLinkClient(
                 // untrusted while connected). Reconnecting re-runs the handshake.
                 Log.w(tag, "الجلسة لم تعد صالحة — يلزم إعادة الاتصال")
                 sessionToken = null
+                SessionRegistry.token = null
                 _authError.value = "انتهت صلاحية الجلسة — أعد الاتصال بالكمبيوتر"
                 _isConnected.value = false
             } else if (type == "AUTH_FAILED") {
@@ -465,6 +468,7 @@ class DeviceLinkClient(
         runCatching { client?.close() }
         client = null
         sessionToken = null
+        SessionRegistry.token = null
         coroutineScope.cancel()
     }
 

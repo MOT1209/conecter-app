@@ -1242,12 +1242,19 @@ pub async fn send_file_to_android(
         }
     };
 
-    if stream.write_all(transfer_id.as_bytes()).await.is_err() {
+    // Preamble: transfer_id (36) + the session token we issued this phone at
+    // AUTH_OK (36). The phone's receiver refuses the stream unless the token
+    // matches its live control session — mirroring what the desktop receiver
+    // already enforces in the other direction.
+    let mut preamble = Vec::with_capacity(72);
+    preamble.extend_from_slice(transfer_id.as_bytes());
+    preamble.extend_from_slice(device.session_token.as_bytes());
+    if preamble.len() != 72 || stream.write_all(&preamble).await.is_err() {
         fail_transfer(&transfer_id, &file_name);
         return SendResult {
             transfer_id,
             success: false,
-            error: Some("Failed to send transfer_id".into()),
+            error: Some("Failed to send transfer preamble".into()),
         };
     }
 
