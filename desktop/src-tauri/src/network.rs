@@ -862,6 +862,20 @@ fn handle_clipboard_sync(
                     eprintln!("[Clipboard] write failed: {e}");
                 }
             }
+            // Relay to the other connected phones so the desktop acts as a hub:
+            // clipboard copied on phone A reaches phone B, not just this PC.
+            let relay = json!({
+                "type": "CLIPBOARD_SYNC",
+                "timestamp": chrono::Utc::now().timestamp_millis(),
+                "payload": { "content": content, "content_type": "text" }
+            })
+            .to_string();
+            for peer in lock(&CONNECTED_ANDROIDS).iter() {
+                if peer.id != device_id {
+                    let _ = peer.outbox.send(Message::Text(relay.clone()));
+                }
+            }
+
             log_transfer(
                 &Uuid::new_v4().to_string(),
                 &format!("clipboard:{:?}", data.content_type),
