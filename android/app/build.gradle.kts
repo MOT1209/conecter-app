@@ -24,8 +24,10 @@ android {
         applicationId = "com.example.devicelink"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        // CI passes -PversionName / -PversionCode from the release tag so the
+        // installed app version matches the artifact name.
+        versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 2
+        versionName = (project.findProperty("versionName") as String?) ?: "0.2.0"
     }
 
     signingConfigs {

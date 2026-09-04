@@ -105,7 +105,8 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace \
+            -PversionName="${VERSION}" -PversionCode="${GITHUB_RUN_NUMBER}"
 
       - name: Verify the APK is signed
         run: |
@@ -162,6 +163,10 @@ jobs:
       - name: Install frontend dependencies
         working-directory: desktop
         run: npm ci
+
+      - name: Stamp the release version
+        shell: bash
+        run: node scripts/bump-version.mjs "${VERSION}"
 
       - name: Build Tauri bundles
         working-directory: desktop
