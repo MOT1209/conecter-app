@@ -140,7 +140,7 @@ class DeviceLinkClient(
      * be null, and the old code generated a fresh random id on every call, so
      * heartbeats could carry a different id than the authenticated session.
      */
-    private val deviceId: String by lazy {
+    private val cachedDeviceId: String by lazy {
         val prefs = context.getSharedPreferences("devicelink_identity", Context.MODE_PRIVATE)
         prefs.getString("device_id", null) ?: run {
             val androidId = android.provider.Settings.Secure.getString(
@@ -153,7 +153,7 @@ class DeviceLinkClient(
         }
     }
 
-    private fun getDeviceId(): String = deviceId
+    private fun getDeviceId(): String = cachedDeviceId
 
     /**
      * Connect to the desktop over TLS and authenticate with Ed25519 before

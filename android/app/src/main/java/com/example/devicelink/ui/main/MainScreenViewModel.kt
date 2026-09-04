@@ -3,6 +3,7 @@ package com.example.devicelink.ui.main
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.devicelink.TransferForegroundService
 import com.example.devicelink.data.db.DatabaseHelper
 import com.example.devicelink.network.DeviceLinkClient
 import com.example.devicelink.network.DiscoveredDevice
@@ -15,6 +16,7 @@ import com.example.devicelink.network.TransferState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -60,6 +62,19 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 if (transfer?.status == "COMPLETED" || transfer?.status == "FAILED") {
                     refreshHistory()
                 }
+            }
+        }
+
+        // Hold a foreground service while any transfer is in flight so the OS
+        // does not kill the process (and the transfer) when backgrounded.
+        val app = getApplication<Application>()
+        val activeStates = setOf("CONNECTING", "TRANSFERRING", "PAUSED")
+        viewModelScope.launch {
+            combine(linkClient.currentTransfer, tcpReceiver.incomingTransfer) { a, b ->
+                a?.status in activeStates || b?.status in activeStates
+            }.collect { busy ->
+                if (busy) TransferForegroundService.start(app, "نقل ملفات جارٍ")
+                else TransferForegroundService.stop(app)
             }
         }
     }
@@ -122,5 +137,6 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         discoveryManager.stopDiscovery()
         tcpReceiver.stop()
         linkClient.close()
+        TransferForegroundService.stop(getApplication())
     }
 }

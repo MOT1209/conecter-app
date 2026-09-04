@@ -42,7 +42,7 @@ class DatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME
                 $COL_DEVICE_NAME TEXT NOT NULL,
                 $COL_DEVICE_TYPE TEXT NOT NULL,
                 $COL_DEVICE_PUBLIC_KEY TEXT NOT NULL,
-                $COL_DEVICE_IS_TRUSTED INTEGER DEFAULT 1
+                $COL_DEVICE_IS_TRUSTED INTEGER DEFAULT 0
             )
         """.trimIndent()
 
@@ -68,13 +68,19 @@ class DatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_TRANSFERS")
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_DEVICES")
-        onCreate(db)
+        // Apply forward migrations one version at a time. Nothing to migrate yet
+        // (still schema v1); a destructive drop-all here would throw away the
+        // paired-device and transfer history on every future schema bump.
+        for (v in (oldVersion + 1)..newVersion) {
+            when (v) {
+                // 2 -> db.execSQL("ALTER TABLE ...")
+                else -> {}
+            }
+        }
     }
 
     // --- Devices Helper Methods ---
-    fun insertDevice(id: String, name: String, type: String, publicKey: String, isTrusted: Boolean = true): Boolean {
+    fun insertDevice(id: String, name: String, type: String, publicKey: String, isTrusted: Boolean = false): Boolean {
         val db = this.writableDatabase
         val values = ContentValues().apply {
             put(COL_DEVICE_ID, id)
