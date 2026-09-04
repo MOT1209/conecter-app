@@ -48,7 +48,7 @@ fun StatusBadge(online: Boolean) {
 
 /* ── Device Card ── */
 @Composable
-fun DeviceCard(device: DiscoveredDevice, onConnect: () -> Unit) {
+fun DeviceCard(device: DiscoveredDevice, online: Boolean, onConnect: () -> Unit) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -75,7 +75,7 @@ fun DeviceCard(device: DiscoveredDevice, onConnect: () -> Unit) {
                 Text(device.name, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
                 Text("Windows", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            StatusBadge(online = true)
+            StatusBadge(online = online)
             Spacer(Modifier.width(8.dp))
             Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -343,7 +343,7 @@ fun HomeScreen(
                     }
                 }
             } else {
-                items(discoveredDevices, key = { it.id }) { DeviceCard(it) { onConnectDevice(it) } }
+                items(discoveredDevices, key = { it.id }) { DeviceCard(it, online = isConnected) { onConnectDevice(it) } }
             }
 
             /* History */

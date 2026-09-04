@@ -1,6 +1,9 @@
 package com.example.devicelink
 
 import android.app.Application
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -35,12 +38,34 @@ fun MainNavigation() {
     val currentTransfer by vm.currentTransfer.collectAsStateWithLifecycle()
     val history         by vm.history.collectAsStateWithLifecycle()
     val incomingRequest by vm.pendingIncomingRequest.collectAsStateWithLifecycle()
+    val pairingRequired by vm.pairingRequired.collectAsStateWithLifecycle()
 
     // Consent gate: shown over any screen, because a file can arrive at any time.
     incomingRequest?.let { request ->
         IncomingTransferDialog(
             request = request,
             onRespond = { id, accept -> vm.respondToIncomingRequest(id, accept) }
+        )
+    }
+
+    // Tapping a discovered-but-unpaired device lands here: mDNS cannot hand us
+    // the certificate fingerprint, so route the user to scan the desktop's QR.
+    pairingRequired?.let { device ->
+        AlertDialog(
+            onDismissRequest = { vm.dismissPairingPrompt() },
+            title = { Text("يلزم الاقتران") },
+            text = {
+                Text("امسح رمز QR المعروض في تطبيق الكمبيوتر لإتمام الاقتران مع «${device.name}».")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.dismissPairingPrompt()
+                    backStack.add(QRScanner)
+                }) { Text("مسح الرمز") }
+            },
+            dismissButton = {
+                TextButton(onClick = { vm.dismissPairingPrompt() }) { Text("لاحقًا") }
+            }
         )
     }
 
