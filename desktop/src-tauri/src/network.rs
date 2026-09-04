@@ -440,6 +440,11 @@ fn connection_rate_exceeded(ip: &str) -> bool {
     const WINDOW: Duration = Duration::from_secs(60);
     let mut map = lock(&AUTH_ATTEMPTS);
     let now = Instant::now();
+
+    // Drop entries whose window has fully elapsed so the map cannot grow
+    // unbounded with one row per IP that ever connected.
+    map.retain(|_, (_, start)| now.duration_since(*start) <= WINDOW);
+
     let entry = map.entry(ip.to_string()).or_insert((0, now));
     if now.duration_since(entry.1) > WINDOW {
         *entry = (1, now);
