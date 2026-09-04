@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Monitor, Shield, FolderOpen, Globe, Moon, Sun, Info, Clipboard, Zap } from 'lucide-react';
+import { Monitor, Shield, FolderOpen, Globe, Moon, Sun, Info, Clipboard } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 
 interface Props { theme: 'light' | 'dark'; onThemeChange: (t: 'light' | 'dark') => void; }
@@ -66,7 +66,6 @@ function usePref(key: string, fallback: boolean) {
 
 export function SettingsScreen({ theme, onThemeChange }: Props) {
   const [systemInfo, setSystemInfo] = useState<{ device_name: string; tls_fingerprint: string } | null>(null);
-  const [concurrent, setConcurrent] = useState(2);
   const [clipboardSync, setClipboardSync] = useState(true);
   const [clipboardAuto, setClipboardAuto] = useState(true);
   const [autoDiscover, setAutoDiscover] = usePref('autoDiscover', true);
@@ -75,7 +74,6 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
   useEffect(() => {
     invoke<boolean>('get_clipboard_sync_enabled').then(setClipboardSync).catch(() => {});
     invoke<boolean>('get_clipboard_auto_sync').then(setClipboardAuto).catch(() => {});
-    invoke<number>('get_active_transfer_count').catch(() => {});
     invoke<{ device_name: string; tls_fingerprint: string }>('get_system_info')
       .then(setSystemInfo)
       .catch(() => {});
@@ -89,11 +87,6 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
   const handleClipboardAuto = async (v: boolean) => {
     setClipboardAuto(v);
     try { await invoke('set_clipboard_auto_sync', { auto: v }); } catch {}
-  };
-
-  const handleMaxConcurrent = async (v: number) => {
-    setConcurrent(v);
-    try { await invoke('set_max_concurrent_transfers', { max: v }); } catch {}
   };
 
   return (
@@ -190,17 +183,6 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
               ? `${systemInfo.tls_fingerprint.slice(0, 4)}-${systemInfo.tls_fingerprint.slice(4, 8)}`.toUpperCase()
               : '…'}
           </span>
-        </SettingRow>
-      </Section>
-
-      {/* Transfer Stats */}
-      <Section title="إحصائيات النقل" icon={<Zap size={16} />}>
-        <SettingRow label="الحد الأقصى للنقل المتزامن">
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <button className="btn btn-sm btn-secondary" onClick={() => handleMaxConcurrent(Math.max(1, concurrent - 1))}>−</button>
-            <span style={{ font: 'var(--type-h3)', minWidth: 20, textAlign: 'center' }}>{concurrent}</span>
-            <button className="btn btn-sm btn-secondary" onClick={() => handleMaxConcurrent(Math.min(5, concurrent + 1))}>+</button>
-          </div>
         </SettingRow>
       </Section>
 

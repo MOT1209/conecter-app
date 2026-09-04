@@ -1,5 +1,8 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -103,90 +106,17 @@ pub struct ConnectionInfo {
     pub retry_count: u32,
 }
 
-// ─── Reconnection Strategy ───────────────────────────────────────────────────
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReconnectConfig {
-    pub max_retries: u32,
-    pub initial_delay_ms: u64,
-    pub max_delay_ms: u64,
-    pub backoff_factor: f64,
-    pub heartbeat_interval_secs: u64,
-    pub heartbeat_timeout_secs: u64,
-}
-
-impl Default for ReconnectConfig {
-    fn default() -> Self {
-        Self {
-            max_retries: 5,
-            initial_delay_ms: 500,
-            max_delay_ms: 30_000,
-            backoff_factor: 2.0,
-            heartbeat_interval_secs: 15,
-            heartbeat_timeout_secs: 45,
-        }
-    }
-}
-
-#[derive(Debug)]
-struct RetryState {
-    attempt: u32,
-    delay_ms: u64,
-}
-
-impl RetryState {
-    fn new() -> Self {
-        Self { attempt: 0, delay_ms: 500 }
-    }
-
-    fn next_delay(&mut self, config: &ReconnectConfig) -> Option<u64> {
-        if self.attempt >= config.max_retries {
-            return None;
-        }
-        let delay = self.delay_ms;
-        self.attempt += 1;
-        self.delay_ms = (self.delay_ms as f64 * config.backoff_factor) as u64;
-        if self.delay_ms > config.max_delay_ms {
-            self.delay_ms = config.max_delay_ms;
-        }
-        Some(delay)
-    }
-
-    fn reset(&mut self) {
-        self.attempt = 0;
-        self.delay_ms = 500;
-    }
-}
-
-// ─── Notification Events ─────────────────────────────────────────────────────
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "event_type", content = "data")]
-pub enum ConnectionEvent {
-    DeviceConnected { device_id: String, name: String, transport: TransportType },
-    DeviceDisconnected { device_id: String, reason: String },
-    DeviceReconnecting { device_id: String, attempt: u32, max_retries: u32 },
-    DeviceReconnected { device_id: String },
-    TransferStarted { transfer_id: String, file_name: String, direction: String },
-    TransferCompleted { transfer_id: String, file_name: String },
-    TransferFailed { transfer_id: String, reason: String },
-    ClipboardSynced { content_type: String, source_device: String },
-    LinkShared { url: String, source_device: String },
-    SessionExpired { device_id: String },
-    SecurityAlert { message: String },
-}
-
 // ─── Connection Manager ──────────────────────────────────────────────────────
 
 pub struct ConnectionManager {
     connections: Arc<Mutex<HashMap<String, ConnectionInfo>>>,
     devices: Arc<Mutex<HashMap<String, DeviceIdentity>>>,
     sessions: Arc<Mutex<HashMap<String, Session>>>,
-    retry_states: Arc<Mutex<HashMap<String, RetryState>>>,
     /// Keys seen during authentication, before register_device creates the row.
     pending_keys: Arc<Mutex<HashMap<String, String>>>,
-    config: ReconnectConfig,
-    event_log: Arc<Mutex<Vec<(i64, ConnectionEvent)>>>,
+    /// SQLite file the trust store is mirrored to, so keys / trust / block flags
+    /// survive a restart. `None` until `init_persistence` runs.
+    persist_path: Arc<Mutex<Option<PathBuf>>>,
 }
 
 impl ConnectionManager {
@@ -195,10 +125,68 @@ impl ConnectionManager {
             connections: Arc::new(Mutex::new(HashMap::new())),
             devices: Arc::new(Mutex::new(HashMap::new())),
             sessions: Arc::new(Mutex::new(HashMap::new())),
-            retry_states: Arc::new(Mutex::new(HashMap::new())),
             pending_keys: Arc::new(Mutex::new(HashMap::new())),
-            config: ReconnectConfig::default(),
-            event_log: Arc::new(Mutex::new(Vec::new())),
+            persist_path: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    // ─── Persistence ─────────────────────────────────────────────────────────
+
+    /// Point the trust store at `db_path` and load every persisted device into
+    /// memory. Safe to call more than once.
+    pub fn init_persistence(&self, db_path: &str) {
+        *lock(&self.persist_path) = Some(PathBuf::from(db_path));
+        let Ok(conn) = Connection::open(db_path) else { return };
+        let loaded = conn.prepare(
+            "SELECT device_id, name, platform, public_key, is_trusted, is_blocked,
+                    last_seen, connection_count FROM devices",
+        ).and_then(|mut stmt| {
+            let rows = stmt.query_map([], |r| {
+                Ok(DeviceIdentity {
+                    device_id: r.get(0)?,
+                    name: r.get(1)?,
+                    platform: r.get(2)?,
+                    public_key: r.get(3)?,
+                    is_trusted: r.get::<_, i64>(4)? != 0,
+                    is_blocked: r.get::<_, i64>(5)? != 0,
+                    last_seen: r.get(6)?,
+                    connection_method: None,
+                    connection_count: r.get::<_, i64>(7)? as u32,
+                })
+            })?;
+            Ok(rows.flatten().collect::<Vec<_>>())
+        });
+
+        if let Ok(devices) = loaded {
+            let mut map = lock(&self.devices);
+            for d in devices {
+                map.entry(d.device_id.clone()).or_insert(d);
+            }
+        }
+    }
+
+    /// Write one device row through to SQLite. Best effort — a failure here must
+    /// never break an in-progress connection.
+    fn persist(&self, d: &DeviceIdentity) {
+        let Some(path) = lock(&self.persist_path).clone() else { return };
+        let Ok(conn) = Connection::open(path) else { return };
+        let _ = conn.execute(
+            "INSERT OR REPLACE INTO devices
+             (device_id, name, platform, public_key, is_trusted, is_blocked,
+              last_seen, connection_count)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                d.device_id, d.name, d.platform, d.public_key,
+                d.is_trusted as i64, d.is_blocked as i64,
+                d.last_seen, d.connection_count as i64,
+            ],
+        );
+    }
+
+    fn persist_id(&self, device_id: &str) {
+        let snapshot = lock(&self.devices).get(device_id).cloned();
+        if let Some(d) = snapshot {
+            self.persist(&d);
         }
     }
 
@@ -225,6 +213,9 @@ impl ConnectionManager {
         if entry.public_key.is_none() {
             entry.public_key = lock(&self.pending_keys).remove(id);
         }
+        let snapshot = entry.clone();
+        drop(devices);
+        self.persist(&snapshot);
     }
 
     /// Create a session for a connected device
@@ -251,9 +242,6 @@ impl ConnectionManager {
         };
         lock(&self.connections).insert(device_id.to_string(), conn);
 
-        // Reset retry state on successful connection
-        lock(&self.retry_states).remove(device_id);
-
         Some(session)
     }
 
@@ -265,33 +253,6 @@ impl ConnectionManager {
         })
     }
 
-    /// Mark connection as lost and start reconnection
-    pub fn on_disconnect(&self, device_id: &str) -> Option<u64> {
-        // Update connection state
-        if let Some(conn) = lock(&self.connections).get_mut(device_id) {
-            conn.state = ConnectionState::Reconnecting;
-        }
-
-        let mut retry_states = lock(&self.retry_states);
-        let retry = retry_states.entry(device_id.to_string()).or_insert_with(RetryState::new);
-
-        match retry.next_delay(&self.config) {
-            Some(delay_ms) => {
-                let attempt = retry.attempt;
-                let max = self.config.max_retries;
-                println!("[Reconnect] {} attempt {}/{} — waiting {}ms", device_id, attempt, max, delay_ms);
-                Some(delay_ms)
-            }
-            None => {
-                println!("[Reconnect] {} — max retries ({}) exceeded", device_id, self.config.max_retries);
-                if let Some(conn) = lock(&self.connections).get_mut(device_id) {
-                    conn.state = ConnectionState::Failed;
-                }
-                None
-            }
-        }
-    }
-
     /// Update heartbeat timestamp
     pub fn heartbeat(&self, device_id: &str) {
         if let Some(conn) = lock(&self.connections).get_mut(device_id) {
@@ -300,13 +261,6 @@ impl ConnectionManager {
                 conn.state = ConnectionState::Connected;
             }
         }
-        // Reset retry on successful heartbeat
-        lock(&self.retry_states).remove(device_id);
-    }
-
-    /// Get all active connections
-    pub fn get_connections(&self) -> Vec<ConnectionInfo> {
-        lock(&self.connections).values().cloned().collect()
     }
 
     /// Get all registered devices
@@ -319,6 +273,7 @@ impl ConnectionManager {
         if let Some(device) = lock(&self.devices).get_mut(device_id) {
             device.is_blocked = blocked;
         }
+        self.persist_id(device_id);
         if blocked {
             self.disconnect_device(device_id);
         }
@@ -329,6 +284,7 @@ impl ConnectionManager {
         if let Some(device) = lock(&self.devices).get_mut(device_id) {
             device.is_trusted = trusted;
         }
+        self.persist_id(device_id);
     }
 
     /// Disconnect a device
@@ -346,7 +302,12 @@ impl ConnectionManager {
         lock(&self.connections).remove(device_id);
         lock(&self.devices).remove(device_id);
         lock(&self.sessions).retain(|_, s| s.device_id != device_id);
-        lock(&self.retry_states).remove(device_id);
+
+        if let Some(path) = lock(&self.persist_path).clone() {
+            if let Ok(conn) = Connection::open(path) {
+                let _ = conn.execute("DELETE FROM devices WHERE device_id = ?1", params![device_id]);
+            }
+        }
     }
 
     /// Bind a public key to a device on first sight, or verify it has not
@@ -359,6 +320,9 @@ impl ConnectionManager {
                 Some(known) => known == public_key,
                 None => {
                     device.public_key = Some(public_key.to_string());
+                    let snapshot = device.clone();
+                    drop(devices);
+                    self.persist(&snapshot);
                     true
                 }
             },
@@ -388,11 +352,6 @@ impl ConnectionManager {
 
     pub fn device_name(&self, device_id: &str) -> Option<String> {
         lock(&self.devices).get(device_id).map(|d| d.name.clone())
-    }
-
-    /// Get reconnection config
-    pub fn config(&self) -> &ReconnectConfig {
-        &self.config
     }
 }
 

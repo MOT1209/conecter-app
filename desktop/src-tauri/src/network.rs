@@ -214,8 +214,23 @@ pub fn init_db() -> AppResult<()> {
             created_at  INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_transfers_created ON transfers(created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS devices (
+            device_id        TEXT PRIMARY KEY,
+            name             TEXT NOT NULL,
+            platform         TEXT NOT NULL,
+            public_key       TEXT,
+            is_trusted       INTEGER NOT NULL DEFAULT 0,
+            is_blocked       INTEGER NOT NULL DEFAULT 0,
+            last_seen        INTEGER NOT NULL DEFAULT 0,
+            connection_count INTEGER NOT NULL DEFAULT 0
+        );
         ",
     )?;
+
+    // The trust store (keys, trusted/blocked flags) must outlive the process:
+    // a restart used to reset TOFU key-pinning and unblock blocked devices.
+    CONNECTION_MANAGER.init_persistence(&path_str);
     Ok(())
 }
 

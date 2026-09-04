@@ -3,7 +3,6 @@ mod connection_manager;
 mod error;
 mod network;
 mod security;
-mod transfer_optimizer;
 
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -15,7 +14,6 @@ use clipboard_sync::CLIPBOARD_MANAGER;
 use connection_manager::{DeviceIdentity, CONNECTION_MANAGER};
 use error::{lock, AppError, AppResult};
 use network::{SystemInfo, TransferHistoryItem};
-use transfer_optimizer::TRANSFER_OPTIMIZER;
 
 const CONTROL_PORT: u16 = 50321;
 const DATA_PORT: u16 = 50322;
@@ -278,23 +276,6 @@ fn remove_device(device_id: String) {
     CONNECTION_MANAGER.remove_device(&device_id);
 }
 
-// ─── Transfer Optimization Commands ──────────────────────────────────────────
-
-#[tauri::command]
-fn get_transfer_queue_length() -> usize {
-    TRANSFER_OPTIMIZER.queue_length()
-}
-
-#[tauri::command]
-fn get_active_transfer_count() -> usize {
-    TRANSFER_OPTIMIZER.active_count()
-}
-
-#[tauri::command]
-fn set_max_concurrent_transfers(max: u32) {
-    TRANSFER_OPTIMIZER.set_max_concurrent(max);
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -329,9 +310,6 @@ pub fn run() {
             block_device,
             unblock_device,
             remove_device,
-            get_transfer_queue_length,
-            get_active_transfer_count,
-            set_max_concurrent_transfers,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
