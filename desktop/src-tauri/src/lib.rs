@@ -5,7 +5,6 @@ mod network;
 mod security;
 
 use std::sync::{Arc, Mutex};
-use std::thread;
 
 use serde::{Deserialize, Serialize};
 use tokio_rustls::TlsAcceptor;
@@ -120,9 +119,11 @@ fn start_link_server() -> Result<SystemInfo, AppError> {
     let daemon = network::start_mdns_broadcaster(&device_id, CONTROL_PORT)?;
     *lock(&MDNS_DAEMON) = Some(daemon);
 
+    // Run both servers on Tauri's shared async runtime rather than spinning up a
+    // dedicated Tokio runtime per listener thread.
     let control_acceptor = acceptor.clone();
-    thread::spawn(move || network::run_control_server(CONTROL_PORT, control_acceptor));
-    thread::spawn(move || network::run_tcp_receiver_server(DATA_PORT, acceptor));
+    tauri::async_runtime::spawn(network::run_control_server(CONTROL_PORT, control_acceptor));
+    tauri::async_runtime::spawn(network::run_tcp_receiver_server(DATA_PORT, acceptor));
 
     *started = true;
     Ok(info)
@@ -282,10 +283,13 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             // Give the network layer a handle so it can push events to the UI
             // instead of the UI polling every 1.5s.
             network::set_app_handle(app.handle().clone());
+            // Mirror the desktop clipboard to connected phones when auto-sync is on.
+            network::spawn_clipboard_watcher(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

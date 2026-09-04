@@ -11,6 +11,7 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{AppHandle, Emitter};
+use tauri_plugin_clipboard_manager::ClipboardExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -152,7 +153,18 @@ lazy_static::lazy_static! {
     /// Outbound transfers waiting for the phone's accept/reject answer.
     static ref OUTBOUND_APPROVAL: Arc<Mutex<HashMap<String, oneshot::Sender<bool>>>> =
         Arc::new(Mutex::new(HashMap::new()));
+
+    /// Last clipboard text this desktop saw or wrote — so the outbound watcher
+    /// does not re-broadcast a value that arrived from a phone.
+    static ref LAST_CLIPBOARD: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
+
+    /// Per-IP connection counter for the control port: (count, window_start).
+    static ref AUTH_ATTEMPTS: Arc<Mutex<HashMap<String, (u32, Instant)>>> =
+        Arc::new(Mutex::new(HashMap::new()));
 }
+
+/// A control connection with no traffic for this long is considered dead.
+const CONTROL_IDLE_TIMEOUT: Duration = Duration::from_secs(45);
 
 pub fn set_app_handle(handle: AppHandle) {
     *lock(&APP_HANDLE) = Some(handle);
@@ -377,41 +389,64 @@ pub fn start_mdns_broadcaster(device_id: &str, port: u16) -> AppResult<ServiceDa
 
 // ─── WebSocket Control Server (TLS) ───────────────────────────────────────────
 
-pub fn run_control_server(port: u16, acceptor: TlsAcceptor) {
-    let rt = match tokio::runtime::Runtime::new() {
-        Ok(rt) => rt,
-        Err(e) => {
-            eprintln!("[WS] cannot start runtime: {e}");
-            return;
-        }
-    };
-
-    rt.block_on(async move {
-        let addr = format!("0.0.0.0:{port}");
-        let listener = match TcpListener::bind(&addr).await {
-            Ok(l) => l,
+/// Bind `addr`, retrying with backoff instead of giving up silently on the
+/// first failure (e.g. the port is briefly still held after a restart).
+async fn bind_with_retry(addr: &str, scope: &str) -> Option<TcpListener> {
+    let mut delay = Duration::from_secs(1);
+    for attempt in 1..=5 {
+        match TcpListener::bind(addr).await {
+            Ok(l) => return Some(l),
             Err(e) => {
-                eprintln!("[WS] cannot bind {addr}: {e}");
-                emit(
-                    "server-error",
-                    json!({ "scope": "control", "error": e.to_string() }),
-                );
-                return;
+                eprintln!("[{scope}] bind {addr} failed (try {attempt}/5): {e}");
+                emit("server-error", json!({ "scope": scope, "error": e.to_string() }));
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(Duration::from_secs(5));
             }
-        };
-        println!("[WS] Control server (wss) on {addr}");
-
-        while let Ok((stream, peer)) = listener.accept().await {
-            let peer_ip = peer.ip().to_string();
-            let acceptor = acceptor.clone();
-            tokio::spawn(async move {
-                match acceptor.accept(stream).await {
-                    Ok(tls) => handle_control_connection(tls, peer_ip).await,
-                    Err(e) => eprintln!("[WS] TLS handshake failed from {peer_ip}: {e}"),
-                }
-            });
         }
-    });
+    }
+    None
+}
+
+pub async fn run_control_server(port: u16, acceptor: TlsAcceptor) {
+    let addr = format!("0.0.0.0:{port}");
+    let Some(listener) = bind_with_retry(&addr, "control").await else {
+        return;
+    };
+    println!("[WS] Control server (wss) on {addr}");
+
+    while let Ok((stream, peer)) = listener.accept().await {
+        let peer_ip = peer.ip().to_string();
+
+        // Cheap brute-force guard: too many fresh connections from one IP in a
+        // short window get dropped before the TLS handshake.
+        if connection_rate_exceeded(&peer_ip) {
+            eprintln!("[WS] rate-limited {peer_ip}");
+            continue;
+        }
+
+        let acceptor = acceptor.clone();
+        tokio::spawn(async move {
+            match acceptor.accept(stream).await {
+                Ok(tls) => handle_control_connection(tls, peer_ip).await,
+                Err(e) => eprintln!("[WS] TLS handshake failed from {peer_ip}: {e}"),
+            }
+        });
+    }
+}
+
+/// True when `ip` has opened more than 10 connections in the last 60s.
+fn connection_rate_exceeded(ip: &str) -> bool {
+    const MAX: u32 = 10;
+    const WINDOW: Duration = Duration::from_secs(60);
+    let mut map = lock(&AUTH_ATTEMPTS);
+    let now = Instant::now();
+    let entry = map.entry(ip.to_string()).or_insert((0, now));
+    if now.duration_since(entry.1) > WINDOW {
+        *entry = (1, now);
+        return false;
+    }
+    entry.0 += 1;
+    entry.0 > MAX
 }
 
 type TlsServerStream = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
@@ -476,7 +511,17 @@ async fn handle_control_connection(tls: TlsServerStream, peer_ip: String) {
     });
 
     // ── Step 3: authenticated command loop ────────────────────────────────────
-    while let Some(Ok(msg)) = read.next().await {
+    // The phone heartbeats every 15s; if nothing arrives for 45s the socket is
+    // half-open — stop waiting so the device is cleaned out of CONNECTED_ANDROIDS.
+    loop {
+        let msg = match tokio::time::timeout(CONTROL_IDLE_TIMEOUT, read.next()).await {
+            Ok(Some(Ok(msg))) => msg,
+            Ok(_) => break,          // stream closed / errored
+            Err(_) => {
+                eprintln!("[WS] {device_id} idle past {CONTROL_IDLE_TIMEOUT:?} — closing");
+                break;
+            }
+        };
         let Message::Text(text) = msg else { continue };
         let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) else {
             continue;
@@ -803,6 +848,15 @@ fn handle_clipboard_sync(
                 return;
             }
             CLIPBOARD_MANAGER.record_sync(device_id, &data.hash);
+
+            // Put it on the actual system clipboard, and remember it so the
+            // outbound watcher does not immediately echo it back to the phone.
+            *lock(&LAST_CLIPBOARD) = content.clone();
+            if let Some(handle) = lock(&APP_HANDLE).as_ref() {
+                if let Err(e) = handle.clipboard().write_text(content.clone()) {
+                    eprintln!("[Clipboard] write failed: {e}");
+                }
+            }
             log_transfer(
                 &Uuid::new_v4().to_string(),
                 &format!("clipboard:{:?}", data.content_type),
@@ -829,42 +883,56 @@ fn handle_clipboard_sync(
     }
 }
 
-// ─── TCP Binary File Receiver (TLS) ───────────────────────────────────────────
-
-pub fn run_tcp_receiver_server(port: u16, acceptor: TlsAcceptor) {
-    let rt = match tokio::runtime::Runtime::new() {
-        Ok(rt) => rt,
-        Err(e) => {
-            eprintln!("[TCP] cannot start runtime: {e}");
-            return;
-        }
-    };
-
-    rt.block_on(async move {
-        let addr = format!("0.0.0.0:{port}");
-        let listener = match TcpListener::bind(&addr).await {
-            Ok(l) => l,
-            Err(e) => {
-                eprintln!("[TCP] cannot bind {addr}: {e}");
-                emit(
-                    "server-error",
-                    json!({ "scope": "data", "error": e.to_string() }),
-                );
-                return;
+/// Watch the desktop's own clipboard and push changes to every connected phone
+/// while auto-sync is on. There is no OS change event, so poll gently.
+pub fn spawn_clipboard_watcher(handle: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            if !CLIPBOARD_MANAGER.is_enabled() || !CLIPBOARD_MANAGER.is_auto_sync() {
+                continue;
             }
-        };
-        println!("[TCP] Data channel (TLS) on {addr}");
+            let Ok(text) = handle.clipboard().read_text() else { continue };
+            if text.is_empty() || CLIPBOARD_MANAGER.validate_content(&text).is_err() {
+                continue;
+            }
+            if *lock(&LAST_CLIPBOARD) == text {
+                continue;
+            }
+            *lock(&LAST_CLIPBOARD) = text.clone();
 
-        while let Ok((socket, peer)) = listener.accept().await {
-            let acceptor = acceptor.clone();
-            tokio::spawn(async move {
-                match acceptor.accept(socket).await {
-                    Ok(tls) => handle_tcp_transfer(tls).await,
-                    Err(e) => eprintln!("[TCP] TLS handshake failed from {peer}: {e}"),
-                }
-            });
+            let msg = json!({
+                "type": "CLIPBOARD_SYNC",
+                "timestamp": chrono::Utc::now().timestamp_millis(),
+                "payload": { "content": text, "content_type": "text" }
+            })
+            .to_string();
+
+            for device in lock(&CONNECTED_ANDROIDS).iter() {
+                let _ = device.outbox.send(Message::Text(msg.clone()));
+            }
         }
     });
+}
+
+// ─── TCP Binary File Receiver (TLS) ───────────────────────────────────────────
+
+pub async fn run_tcp_receiver_server(port: u16, acceptor: TlsAcceptor) {
+    let addr = format!("0.0.0.0:{port}");
+    let Some(listener) = bind_with_retry(&addr, "data").await else {
+        return;
+    };
+    println!("[TCP] Data channel (TLS) on {addr}");
+
+    while let Ok((socket, peer)) = listener.accept().await {
+        let acceptor = acceptor.clone();
+        tokio::spawn(async move {
+            match acceptor.accept(socket).await {
+                Ok(tls) => handle_tcp_transfer(tls).await,
+                Err(e) => eprintln!("[TCP] TLS handshake failed from {peer}: {e}"),
+            }
+        });
+    }
 }
 
 async fn handle_tcp_transfer(mut socket: TlsServerStream) {
@@ -916,11 +984,10 @@ async fn handle_tcp_transfer(mut socket: TlsServerStream) {
         return;
     }
 
-    let file_path = resolve_unique_path(&downloads_dir, &safe_name);
-    let mut file = match OpenOptions::new().create(true).write(true).open(&file_path) {
-        Ok(f) => f,
-        Err(e) => {
-            eprintln!("[TCP] cannot create {file_path:?}: {e}");
+    let (mut file, file_path) = match create_unique_file(&downloads_dir, &safe_name) {
+        Some(pair) => pair,
+        None => {
+            eprintln!("[TCP] cannot create an output file for {safe_name:?}");
             fail_transfer(&transfer_id, &safe_name);
             return;
         }
@@ -1489,47 +1556,56 @@ fn sanitize_filename(name: &str) -> String {
     }
 }
 
-fn resolve_unique_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+/// Create a fresh output file inside `dir`, picking a non-colliding name. The
+/// file is opened with `create_new` so the name choice and the creation are one
+/// atomic step — no TOCTOU window, and an existing file is never truncated.
+fn create_unique_file(
+    dir: &std::path::Path,
+    name: &str,
+) -> Option<(std::fs::File, std::path::PathBuf)> {
     let canonical_dir = match dir.canonicalize() {
         Ok(c) => c,
         Err(_) => {
             eprintln!("[SECURITY] cannot canonicalize downloads dir: {dir:?}");
-            return dir.join(format!("safe_{}", Uuid::new_v4()));
+            return None;
         }
     };
 
-    let candidate = canonical_dir.join(name);
-    let normalised = normalise_path(&candidate);
+    let normalised = normalise_path(&canonical_dir.join(name));
     if !normalised.starts_with(&canonical_dir) {
-        eprintln!("[SECURITY] path traversal attempt blocked: {candidate:?}");
-        return canonical_dir.join(format!("safe_{}", Uuid::new_v4()));
-    }
-
-    if !normalised.exists() {
-        return normalised;
+        eprintln!("[SECURITY] path traversal attempt blocked: {name:?}");
+        return None;
     }
 
     let stem = std::path::Path::new(name)
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or("file");
+        .unwrap_or("file")
+        .to_string();
     let ext = std::path::Path::new(name)
         .extension()
         .and_then(|e| e.to_str())
-        .unwrap_or("");
+        .unwrap_or("")
+        .to_string();
 
-    for i in 1..=999 {
-        let new_name = if ext.is_empty() {
-            format!("{stem} ({i})")
+    for i in 0..=999 {
+        let candidate = if i == 0 {
+            canonical_dir.join(name)
+        } else if ext.is_empty() {
+            canonical_dir.join(format!("{stem} ({i})"))
         } else {
-            format!("{stem} ({i}).{ext}")
+            canonical_dir.join(format!("{stem} ({i}).{ext}"))
         };
-        let path = canonical_dir.join(&new_name);
-        if !path.exists() {
-            return path;
+        match OpenOptions::new().write(true).create_new(true).open(&candidate) {
+            Ok(f) => return Some((f, candidate)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                eprintln!("[TCP] cannot create {candidate:?}: {e}");
+                return None;
+            }
         }
     }
-    canonical_dir.join(format!("{stem}_{}", Uuid::new_v4()))
+    None
 }
 
 /// Resolve `..` and `.` components without requiring the path to exist.
