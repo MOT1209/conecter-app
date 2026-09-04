@@ -302,9 +302,16 @@ class DeviceLinkClient(
         return sessionToken != null
     }
 
-    /** Model name with the characters that would break the JSON frame removed. */
+    /** User-chosen display name; falls back to the model. */
+    @Volatile private var displayName: String = android.os.Build.MODEL ?: "Android"
+
+    fun setDeviceName(name: String) {
+        displayName = name.ifBlank { android.os.Build.MODEL ?: "Android" }
+    }
+
+    /** Display name with the characters that would break the JSON frame removed. */
     private fun sanitizedDeviceName(): String =
-        android.os.Build.MODEL.filterNot { it == '\\' || it == '"' || it == '\n' || it == '\r' }
+        displayName.filterNot { it == '\\' || it == '"' || it == '\n' || it == '\r' }
 
     private fun handleIncomingControlMessage(messageText: String, serverIp: String) {
         Log.d(tag, "Received control message: $messageText")
@@ -510,6 +517,81 @@ class DeviceLinkClient(
             }
         }
     }
+
+    /**
+     * Pair using the short code shown on the desktop, for users who cannot scan
+     * the QR. The code never leaves this device: we send a random nonce, and the
+     * desktop answers with HMAC(code, nonce || its-own-cert-fingerprint). Only a
+     * peer that knows the code can produce that value, and because the
+     * fingerprint we saw is inside the HMAC, a man in the middle presenting a
+     * different certificate cannot match it.
+     *
+     * Returns the pairing payload to persist, or null when verification fails.
+     */
+    suspend fun pairWithCode(ip: String, port: Int, code: String): PairingPayload? =
+        withContext(Dispatchers.IO) {
+            val trust = SecureChannel.CapturingTrustManager()
+            val http = HttpClient(OkHttp) {
+                install(WebSockets)
+                engine {
+                    config {
+                        sslSocketFactory(SecureChannel.capturingSocketFactory(trust), trust)
+                        hostnameVerifier { _, _ -> true }
+                    }
+                }
+            }
+
+            try {
+                val nonce = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+                    .joinToString("") { "%02x".format(it) }
+                var payload: PairingPayload? = null
+
+                http.wss(host = ip, port = port, path = "/control") {
+                    // The desktop opens with AUTH_CHALLENGE; ignore it, we are
+                    // pairing rather than authenticating yet.
+                    withTimeoutOrNull(10_000) { incoming.receive() }
+
+                    send(Frame.Text(buildJsonObject {
+                        put("type", "PAIR_CODE_VERIFY")
+                        put("nonce", nonce)
+                    }.toString()))
+
+                    val replyFrame = withTimeoutOrNull(10_000) { incoming.receive() } as? Frame.Text
+                        ?: return@wss
+                    val reply = runCatching {
+                        Json.parseToJsonElement(replyFrame.readText()).jsonObject
+                    }.getOrNull() ?: return@wss
+
+                    if (reply["type"]?.jsonPrimitive?.contentOrNull != "PAIR_CODE_PROOF") {
+                        Log.e(tag, "الكمبيوتر رفض الاقتران بالكود: ${reply["error"]?.jsonPrimitive?.contentOrNull}")
+                        return@wss
+                    }
+
+                    val seen = trust.seenFingerprint ?: return@wss
+                    val proof = reply["hmac"]?.jsonPrimitive?.contentOrNull ?: return@wss
+                    val expected = SecureChannel.hmacSha256Hex(code, (nonce + seen).toByteArray())
+                    if (!SecureChannel.constantTimeEqualsHex(proof.lowercase(), expected)) {
+                        Log.e(tag, "[SECURITY] إثبات الكود غير مطابق — رُفض الاقتران")
+                        return@wss
+                    }
+
+                    payload = PairingPayload(
+                        ip = ip,
+                        controlPort = port,
+                        dataPort = reply["data_port"]?.jsonPrimitive?.content?.toIntOrNull() ?: TCP_PORT,
+                        deviceId = reply["device_id"]?.jsonPrimitive?.contentOrNull ?: "win_pc",
+                        tlsFingerprint = seen,
+                        deviceName = reply["device_name"]?.jsonPrimitive?.contentOrNull ?: "الكمبيوتر"
+                    )
+                }
+                payload
+            } catch (e: Exception) {
+                Log.e(tag, "فشل الاقتران بالكود", e)
+                null
+            } finally {
+                runCatching { http.close() }
+            }
+        }
 
     fun close() {
         activeJob?.cancel()

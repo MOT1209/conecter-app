@@ -1,9 +1,15 @@
 package com.example.devicelink.ui.main
 
 import android.app.Application
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.devicelink.TransferForegroundService
+import com.example.devicelink.ui.util.copyUriToCache
+import kotlinx.coroutines.Dispatchers
+import com.example.devicelink.data.SettingsRepository
 import com.example.devicelink.data.db.DatabaseHelper
 import com.example.devicelink.network.DeviceLinkClient
 import com.example.devicelink.network.DiscoveredDevice
@@ -26,6 +32,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     val linkClient               = DeviceLinkClient(application, dbHelper)
     private val tcpReceiver      = TcpReceiver(application, dbHelper)
     private val pairingStore     = PairingStore(application)
+    val settings                 = SettingsRepository(application)
 
     val discoveredDevices:       StateFlow<List<DiscoveredDevice>> = discoveryManager.discoveredDevices
     val currentTransfer:         StateFlow<TransferState?>         = linkClient.currentTransfer
@@ -41,6 +48,16 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     private val _pairingRequired = MutableStateFlow<DiscoveredDevice?>(null)
     val pairingRequired: StateFlow<DiscoveredDevice?> = _pairingRequired.asStateFlow()
 
+    /** The device the control channel is currently bound to — the send target. */
+    private val _connectedDevice = MutableStateFlow<DiscoveredDevice?>(null)
+    val connectedDevice: StateFlow<DiscoveredDevice?> = _connectedDevice.asStateFlow()
+
+    /** One-shot user-facing messages (errors, confirmations) for a snackbar. */
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    fun consumeMessage() { _message.value = null }
+
     val authError: StateFlow<String?> = linkClient.authError
 
     /** A file the desktop is offering; null when there is nothing to decide. */
@@ -51,8 +68,26 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         refreshHistory()
     }
 
+    /** Turning auto-discovery off actually stops the mDNS browser. */
+    fun setAutoDiscover(enabled: Boolean) {
+        settings.setAutoDiscover(enabled)
+        if (enabled) discoveryManager.startDiscovery() else discoveryManager.stopDiscovery()
+    }
+
+    /** The name the desktop shows for this phone; sent in AUTH_RESPONSE. */
+    fun setDeviceName(name: String) {
+        settings.setDeviceName(name)
+        linkClient.setDeviceName(settings.deviceName.value)
+        _message.value = "سيظهر الاسم الجديد عند إعادة الاتصال"
+    }
+
+    /** Directory incoming files land in — shown in settings. */
+    fun downloadPath(): String =
+        java.io.File(getApplication<Application>().getExternalFilesDir(null), "Wasl").absolutePath
+
     init {
-        discoveryManager.startDiscovery()
+        if (settings.autoDiscover.value) discoveryManager.startDiscovery()
+        linkClient.setDeviceName(settings.deviceName.value)
         tcpReceiver.start()
         refreshHistory()
 
@@ -62,6 +97,14 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
                 if (transfer?.status == "COMPLETED" || transfer?.status == "FAILED") {
                     refreshHistory()
                 }
+            }
+        }
+
+        // Forget the send target as soon as the control channel drops, so the
+        // send button reports "connect first" instead of failing silently.
+        viewModelScope.launch {
+            linkClient.isConnected.collect { connected ->
+                if (!connected) _connectedDevice.value = null
             }
         }
 
@@ -91,6 +134,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         _pairingRequired.value = null
+        _connectedDevice.value = device
         linkClient.connectToPC(device.ipAddress, device.port, device.id, device.name, fingerprint)
     }
 
@@ -99,6 +143,9 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         val payload = PairingStore.parse(rawQrContent) ?: return false
         pairingStore.save(payload)
         _pairingRequired.value = null
+        _connectedDevice.value = DiscoveredDevice(
+            payload.deviceId, payload.deviceName, payload.ip, payload.controlPort
+        )
         linkClient.connectToPC(
             payload.ip,
             payload.controlPort,
@@ -107,6 +154,29 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             payload.tlsFingerprint
         )
         return true
+    }
+
+    /**
+     * Pair by typing the short code shown on the desktop. The desktop proves it
+     * knows the code by returning an HMAC over our nonce and its own certificate
+     * fingerprint, which is what lets us trust the certificate we just saw.
+     */
+    fun pairWithCode(ip: String, port: Int, code: String) {
+        viewModelScope.launch {
+            val result = linkClient.pairWithCode(ip, port, code)
+            if (result == null) {
+                _message.value = "فشل الاقتران — تأكد من الكود ومن أن الجهازين على نفس الشبكة"
+                return@launch
+            }
+            pairingStore.save(result)
+            _pairingRequired.value = null
+            _connectedDevice.value =
+                DiscoveredDevice(result.deviceId, result.deviceName, result.ip, result.controlPort)
+            linkClient.connectToPC(
+                result.ip, result.controlPort, result.deviceId, result.deviceName, result.tlsFingerprint
+            )
+            _message.value = "تم الاقتران مع ${result.deviceName}"
+        }
     }
 
     fun pairedDevices(): List<PairingPayload> = pairingStore.all()
@@ -123,6 +193,52 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    /** Send a file the user picked with the system picker to the linked desktop. */
+    fun sendPickedFile(uri: Uri) {
+        val device = _connectedDevice.value
+        if (device == null || !isConnected.value) {
+            _message.value = "اتصل بجهاز أولًا قبل الإرسال"
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val file = copyUriToCache(getApplication(), uri)
+            if (file == null) {
+                _message.value = "تعذّر قراءة الملف المختار"
+                return@launch
+            }
+            linkClient.requestSendFile(file, device.ipAddress, device.port, device.id)
+            refreshHistory()
+        }
+    }
+
+    /** Push whatever text is on this phone's clipboard to the desktop. */
+    fun syncClipboard() {
+        if (!settings.clipboardSync.value) {
+            _message.value = "مزامنة الحافظة معطّلة في الإعدادات"
+            return
+        }
+        if (!isConnected.value) { _message.value = "اتصل بجهاز أولًا"; return }
+        val cm = getApplication<Application>()
+            .getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)?.coerceToText(getApplication())?.toString().orEmpty()
+        if (text.isBlank()) { _message.value = "الحافظة فارغة"; return }
+        linkClient.sendClipboardSync(text)
+        _message.value = "تمت مزامنة الحافظة"
+    }
+
+    /** Share a link with the desktop; it opens there. */
+    fun shareLink(url: String) {
+        if (!isConnected.value) { _message.value = "اتصل بجهاز أولًا"; return }
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+            _message.value = "الرابط غير صالح — يجب أن يبدأ بـ http:// أو https://"
+            return
+        }
+        linkClient.sendLinkShare(trimmed)
+        _message.value = "تمت مشاركة الرابط"
+    }
+
     fun pauseTransfer()     { linkClient.pauseTransfer();    refreshHistory() }
     fun resumeTransfer()    { linkClient.resumeTransfer();   refreshHistory() }
     fun cancelTransfer()    { linkClient.cancelTransfer();   refreshHistory() }
@@ -130,6 +246,14 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 
     fun refreshHistory() {
         viewModelScope.launch { _history.value = dbHelper.getTransferHistory() }
+    }
+
+    /** Actually delete the transfer log — the old wiring only re-read it. */
+    fun clearHistory() {
+        viewModelScope.launch {
+            dbHelper.clearTransfers()
+            _history.value = dbHelper.getTransferHistory()
+        }
     }
 
     override fun onCleared() {

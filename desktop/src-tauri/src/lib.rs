@@ -116,6 +116,9 @@ fn start_link_server() -> Result<SystemInfo, AppError> {
         return Ok(info);
     }
 
+    // A phone pairing by typed code learns these alongside the pinned certificate.
+    network::set_pairing_identity(&device_id, &device_name(), DATA_PORT);
+
     let daemon = network::start_mdns_broadcaster(&device_id, CONTROL_PORT)?;
     *lock(&MDNS_DAEMON) = Some(daemon);
 
@@ -154,6 +157,13 @@ fn get_pairing_payload() -> Result<PairingPayload, AppError> {
         tls_fingerprint: network::tls_fingerprint(),
         public_key: security::public_key_hex()?,
     })
+}
+
+/// Short code a phone can type instead of scanning the QR. Valid 5 minutes; the
+/// desktop proves it holds this code rather than ever transmitting it.
+#[tauri::command]
+fn get_pairing_code() -> Result<String, AppError> {
+    network::pairing_code()
 }
 
 // ─── Transfer approval ────────────────────────────────────────────────────────
@@ -296,6 +306,7 @@ pub fn run() {
             start_link_server,
             get_system_info,
             get_pairing_payload,
+            get_pairing_code,
             approve_transfer,
             deny_transfer,
             get_pending_approvals,

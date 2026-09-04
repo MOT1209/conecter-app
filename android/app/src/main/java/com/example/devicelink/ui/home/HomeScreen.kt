@@ -1,5 +1,8 @@
 package com.example.devicelink.ui.home
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -222,14 +225,26 @@ fun HomeScreen(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onCancel: () -> Unit,
-    onSend: () -> Unit,
+    /** A file the user picked with the system picker, ready to send. */
+    onSendFile: (Uri) -> Unit,
+    /** No device is linked yet — take the user to discovery/pairing. */
+    onNeedDevice: () -> Unit,
     onAddDevice: () -> Unit,
     onSettings: () -> Unit = {},
     onHistory: () -> Unit = {},
-    onClipboardSync: (String) -> Unit = {},
+    /** Open the full-screen view of the transfer in progress. */
+    onOpenTransfer: () -> Unit = {},
+    onClipboardSync: () -> Unit = {},
     onLinkShare: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) onSendFile(uri)
+    }
+    var showReceiveInfo by remember { mutableStateOf(false) }
+    var showLinkDialog by remember { mutableStateOf(false) }
+    var linkText by remember { mutableStateOf("") }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -267,7 +282,8 @@ fun HomeScreen(
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(
-                        onClick = onSend,
+                        // Picking a file only makes sense once a desktop is linked.
+                        onClick = { if (isConnected) pickFile.launch("*/*") else onNeedDevice() },
                         modifier = Modifier.weight(1f).height(52.dp),
                         shape = RoundedCornerShape(12.dp)
                     ) {
@@ -276,7 +292,7 @@ fun HomeScreen(
                         Text("إرسال", style = MaterialTheme.typography.labelLarge)
                     }
                     OutlinedButton(
-                        onClick = {},
+                        onClick = { showReceiveInfo = true },
                         modifier = Modifier.weight(1f).height(52.dp),
                         shape = RoundedCornerShape(12.dp)
                     ) {
@@ -291,7 +307,7 @@ fun HomeScreen(
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(
-                        onClick = { onClipboardSync("صورة من الحافظة") },
+                        onClick = onClipboardSync,
                         modifier = Modifier.weight(1f).height(48.dp),
                         shape = RoundedCornerShape(12.dp)
                     ) {
@@ -300,7 +316,7 @@ fun HomeScreen(
                         Text("حافظة", style = MaterialTheme.typography.labelMedium)
                     }
                     OutlinedButton(
-                        onClick = { onLinkShare("https://example.com") },
+                        onClick = { linkText = ""; showLinkDialog = true },
                         modifier = Modifier.weight(1f).height(48.dp),
                         shape = RoundedCornerShape(12.dp)
                     ) {
@@ -314,7 +330,14 @@ fun HomeScreen(
             /* Active Transfer */
             currentTransfer?.let {
                 item {
-                    Text("النقل الجاري", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("النقل الجاري", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                        TextButton(onClick = onOpenTransfer) { Text("تفاصيل") }
+                    }
                     Spacer(Modifier.height(8.dp))
                     ActiveTransferCard(it, onPause, onResume, onCancel)
                 }
@@ -348,7 +371,14 @@ fun HomeScreen(
 
             /* History */
             item {
-                Text("آخر عمليات النقل", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("آخر عمليات النقل", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                    TextButton(onClick = onHistory) { Text("عرض الكل") }
+                }
             }
 
             if (history.isEmpty()) {
@@ -369,5 +399,48 @@ fun HomeScreen(
                 ) { i -> HistoryRow(recent[i]) }
             }
         }
+    }
+
+    /* Receiving is always on — explain rather than leaving a dead button. */
+    if (showReceiveInfo) {
+        AlertDialog(
+            onDismissRequest = { showReceiveInfo = false },
+            title = { Text("الاستقبال") },
+            text = {
+                Text(
+                    if (isConnected)
+                        "جهازك جاهز للاستقبال. عند إرسال ملف من الكمبيوتر سيظهر لك طلب موافقة قبل الحفظ."
+                    else
+                        "الاستقبال يعمل تلقائيًا، لكن يجب اقتران الجهازين أولًا حتى يتمكّن الكمبيوتر من الإرسال إليك."
+                )
+            },
+            confirmButton = { TextButton(onClick = { showReceiveInfo = false }) { Text("حسنًا") } }
+        )
+    }
+
+    /* Share a real link instead of a hardcoded placeholder. */
+    if (showLinkDialog) {
+        AlertDialog(
+            onDismissRequest = { showLinkDialog = false },
+            title = { Text("مشاركة رابط") },
+            text = {
+                OutlinedTextField(
+                    value = linkText,
+                    onValueChange = { linkText = it },
+                    placeholder = { Text("https://...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = linkText.isNotBlank(),
+                    onClick = { onLinkShare(linkText); showLinkDialog = false }
+                ) { Text("مشاركة") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLinkDialog = false }) { Text("إلغاء") }
+            }
+        )
     }
 }

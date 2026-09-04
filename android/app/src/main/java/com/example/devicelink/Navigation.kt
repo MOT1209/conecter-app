@@ -16,7 +16,7 @@ import com.example.devicelink.ui.history.HistoryScreen
 import com.example.devicelink.ui.home.HomeScreen
 import com.example.devicelink.ui.main.MainScreenViewModel
 import com.example.devicelink.ui.onboarding.OnboardingScreen
-import com.example.devicelink.ui.pairing.QRPairingScreen
+import com.example.devicelink.ui.pairing.ManualCodeScreen
 import com.example.devicelink.ui.pairing.QRScannerScreen
 import com.example.devicelink.ui.settings.SettingsScreen
 import com.example.devicelink.ui.splash.SplashScreen
@@ -24,7 +24,7 @@ import com.example.devicelink.ui.transfer.IncomingTransferDialog
 import com.example.devicelink.ui.transfer.TransferScreen
 
 @Composable
-fun MainNavigation() {
+fun MainNavigation(onThemeChanged: (Boolean) -> Unit = {}) {
     val backStack = rememberNavBackStack(SplashDest)
     val context = LocalContext.current
 
@@ -39,6 +39,19 @@ fun MainNavigation() {
     val history         by vm.history.collectAsStateWithLifecycle()
     val incomingRequest by vm.pendingIncomingRequest.collectAsStateWithLifecycle()
     val pairingRequired by vm.pairingRequired.collectAsStateWithLifecycle()
+    val darkTheme by vm.settings.darkTheme.collectAsStateWithLifecycle()
+    val message by vm.message.collectAsStateWithLifecycle()
+
+    // Repaint the whole app when the theme preference changes.
+    LaunchedEffect(darkTheme) { onThemeChanged(darkTheme) }
+
+    // Surface one-shot results (send errors, pairing outcome) instead of failing silently.
+    LaunchedEffect(message) {
+        message?.let {
+            android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
+            vm.consumeMessage()
+        }
+    }
 
     // Consent gate: shown over any screen, because a file can arrive at any time.
     incomingRequest?.let { request ->
@@ -77,7 +90,8 @@ fun MainNavigation() {
             entry<SplashDest> {
                 SplashScreen(onFinished = {
                     backStack.removeLastOrNull()
-                    backStack.add(Main)
+                    // The onboarding screen existed but nothing ever reached it.
+                    backStack.add(if (vm.settings.consumeFirstRun()) Onboarding else Main)
                 })
             }
 
@@ -98,31 +112,38 @@ fun MainNavigation() {
                     onPause         = { vm.pauseTransfer() },
                     onResume        = { vm.resumeTransfer() },
                     onCancel        = { vm.cancelTransfer() },
-                    onSend          = { backStack.add(Discovery) },
+                    onSendFile      = { uri -> vm.sendPickedFile(uri) },
+                    onNeedDevice    = { backStack.add(Discovery) },
                     onAddDevice     = { backStack.add(Discovery) },
                     onSettings      = { backStack.add(AppSettings) },
                     onHistory       = { backStack.add(History) },
+                    onOpenTransfer  = { backStack.add(Transfer) },
+                    onClipboardSync = { vm.syncClipboard() },
+                    onLinkShare     = { url -> vm.shareLink(url) },
                 )
             }
 
             entry<Discovery> {
                 DeviceDiscoveryScreen(
                     devices     = devices,
+                    isConnected = isConnected,
                     isScanning  = devices.isEmpty(),
                     onBack      = { backStack.removeLastOrNull() },
                     onConnect   = { vm.connectToDevice(it); backStack.removeLastOrNull() },
                     onScanQR    = { backStack.add(QRScanner) },
                     onScanAgain = { vm.restartDiscovery() },
-                    onEnterCode = { backStack.add(QRPairing) },
+                    onEnterCode = { backStack.add(ManualCode) },
                 )
             }
 
-            entry<QRPairing> {
-                QRPairingScreen(
-                    qrData      = "",
-                    pairingCode = "",
-                    onBack      = { backStack.removeLastOrNull() },
-                    onRefresh   = {},
+            entry<ManualCode> {
+                ManualCodeScreen(
+                    devices = devices,
+                    onBack  = { backStack.removeLastOrNull() },
+                    onPair  = { ip, port, code ->
+                        vm.pairWithCode(ip, port, code)
+                        backStack.removeLastOrNull()
+                    },
                 )
             }
 
@@ -161,13 +182,34 @@ fun MainNavigation() {
             entry<History> {
                 HistoryScreen(
                     history        = history,
-                    onClearHistory = { vm.refreshHistory() },
+                    onClearHistory = { vm.clearHistory() },
                     onBack         = { backStack.removeLastOrNull() },
                 )
             }
 
             entry<AppSettings> {
-                SettingsScreen(onBack = { backStack.removeLastOrNull() })
+                val darkTheme by vm.settings.darkTheme.collectAsStateWithLifecycle()
+                val autoDiscover by vm.settings.autoDiscover.collectAsStateWithLifecycle()
+                val clipboardSync by vm.settings.clipboardSync.collectAsStateWithLifecycle()
+                val deviceName by vm.settings.deviceName.collectAsStateWithLifecycle()
+                // Re-read on each entry so a device forgotten here disappears at once.
+                var paired by remember { mutableStateOf(vm.pairedDevices()) }
+
+                SettingsScreen(
+                    darkTheme             = darkTheme,
+                    onDarkThemeChange     = { vm.settings.setDarkTheme(it) },
+                    autoDiscover          = autoDiscover,
+                    onAutoDiscoverChange  = { vm.setAutoDiscover(it) },
+                    clipboardSync         = clipboardSync,
+                    onClipboardSyncChange = { vm.settings.setClipboardSync(it) },
+                    deviceName            = deviceName,
+                    onDeviceNameChange    = { vm.setDeviceName(it) },
+                    downloadPath          = vm.downloadPath(),
+                    appVersion            = BuildConfig.VERSION_NAME,
+                    pairedDevices         = paired,
+                    onForgetDevice        = { id -> vm.forgetDevice(id); paired = vm.pairedDevices() },
+                    onBack                = { backStack.removeLastOrNull() },
+                )
             }
         }
     )

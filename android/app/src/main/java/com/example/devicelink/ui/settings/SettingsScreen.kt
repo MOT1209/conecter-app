@@ -11,22 +11,36 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.devicelink.network.PairingPayload
 import com.example.devicelink.theme.Success
 
+/**
+ * Every control here is backed by real state: switches persist through
+ * SettingsRepository and drive actual behaviour. Rows for features that do not
+ * exist (Bluetooth, internet relay) were removed rather than left as decoration.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
-    var deviceName       by remember { mutableStateOf("My Phone") }
-    var autoDiscover     by remember { mutableStateOf(true) }
-    var autoAccept       by remember { mutableStateOf(false) }
-    var askBeforeReceive by remember { mutableStateOf(true) }
-    var requireConfirm   by remember { mutableStateOf(true) }
-    var darkTheme        by remember { mutableStateOf(true) }
-    var clipboardSync    by remember { mutableStateOf(true) }
-    var clipboardAuto    by remember { mutableStateOf(true) }
-    var autoReconnect    by remember { mutableStateOf(true) }
-    var bluetoothFallback by remember { mutableStateOf(true) }
+fun SettingsScreen(
+    darkTheme: Boolean,
+    onDarkThemeChange: (Boolean) -> Unit,
+    autoDiscover: Boolean,
+    onAutoDiscoverChange: (Boolean) -> Unit,
+    clipboardSync: Boolean,
+    onClipboardSyncChange: (Boolean) -> Unit,
+    deviceName: String,
+    onDeviceNameChange: (String) -> Unit,
+    downloadPath: String,
+    appVersion: String,
+    pairedDevices: List<PairingPayload>,
+    onForgetDevice: (String) -> Unit,
+    onBack: () -> Unit,
+) {
+    var editingName by remember { mutableStateOf(false) }
+    var nameDraft by remember(deviceName) { mutableStateOf(deviceName) }
+    var showTrusted by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -48,11 +62,13 @@ fun SettingsScreen(onBack: () -> Unit) {
             item {
                 SettingsCard {
                     SettingRow("اسم الجهاز", sub = deviceName) {
-                        IconButton(onClick = {}) { Icon(Icons.Default.Edit, null, modifier = Modifier.size(18.dp)) }
+                        IconButton(onClick = { nameDraft = deviceName; editingName = true }) {
+                            Icon(Icons.Default.Edit, "تعديل الاسم", modifier = Modifier.size(18.dp))
+                        }
                     }
                     HorizontalDivider()
                     SettingRow("المظهر", sub = if (darkTheme) "داكن" else "فاتح") {
-                        Switch(checked = darkTheme, onCheckedChange = { darkTheme = it })
+                        Switch(checked = darkTheme, onCheckedChange = onDarkThemeChange)
                     }
                 }
             }
@@ -61,20 +77,8 @@ fun SettingsScreen(onBack: () -> Unit) {
             item { SectionHeader("الاتصال", Icons.Default.Wifi) }
             item {
                 SettingsCard {
-                    SettingRow("الاكتشاف التلقائي") {
-                        Switch(checked = autoDiscover, onCheckedChange = { autoDiscover = it })
-                    }
-                    HorizontalDivider()
-                    SettingRow("إعادة الاتصال التلقائي", sub = "إعادة المحاولة عند الانقطاع") {
-                        Switch(checked = autoReconnect, onCheckedChange = { autoReconnect = it })
-                    }
-                    HorizontalDivider()
-                    SettingRow("الاتصال عبر البلوتوث", sub = "كورة عند عدم توفر Wi-Fi") {
-                        Switch(checked = bluetoothFallback, onCheckedChange = { bluetoothFallback = it })
-                    }
-                    HorizontalDivider()
-                    SettingRow("النقل عبر الإنترنت", sub = "قريباً") {
-                        Switch(checked = false, onCheckedChange = {}, enabled = false)
+                    SettingRow("الاكتشاف التلقائي", sub = "البحث عن الأجهزة على الشبكة المحلية") {
+                        Switch(checked = autoDiscover, onCheckedChange = onAutoDiscoverChange)
                     }
                 }
             }
@@ -83,12 +87,8 @@ fun SettingsScreen(onBack: () -> Unit) {
             item { SectionHeader("مزامنة الحافظة", Icons.Default.ContentPaste) }
             item {
                 SettingsCard {
-                    SettingRow("تفعيل المزامنة", sub = "مزامنة النصوص بين الأجهزة") {
-                        Switch(checked = clipboardSync, onCheckedChange = { clipboardSync = it })
-                    }
-                    HorizontalDivider()
-                    SettingRow("مزامنة تلقائية", sub = "مزامنة فورية عند نسخ النص") {
-                        Switch(checked = clipboardAuto, onCheckedChange = { clipboardAuto = it })
+                    SettingRow("تفعيل المزامنة", sub = "إرسال نص الحافظة إلى الكمبيوتر") {
+                        Switch(checked = clipboardSync, onCheckedChange = onClipboardSyncChange)
                     }
                 }
             }
@@ -97,16 +97,10 @@ fun SettingsScreen(onBack: () -> Unit) {
             item { SectionHeader("النقل", Icons.Default.FolderOpen) }
             item {
                 SettingsCard {
-                    SettingRow("مجلد الحفظ", sub = "Downloads/Wasl") {
-                        IconButton(onClick = {}) { Icon(Icons.Default.ChevronRight, null) }
-                    }
+                    SettingRow("مجلد الحفظ", sub = downloadPath) {}
                     HorizontalDivider()
-                    SettingRow("قبول تلقائي") {
-                        Switch(checked = autoAccept, onCheckedChange = { autoAccept = it })
-                    }
-                    HorizontalDivider()
-                    SettingRow("السؤال قبل الاستقبال") {
-                        Switch(checked = askBeforeReceive, onCheckedChange = { askBeforeReceive = it })
+                    SettingRow("السؤال قبل الاستقبال", sub = "كل ملف وارد يحتاج موافقتك") {
+                        Text("مفعّل دائمًا", style = MaterialTheme.typography.labelMedium, color = Success)
                     }
                 }
             }
@@ -115,23 +109,18 @@ fun SettingsScreen(onBack: () -> Unit) {
             item { SectionHeader("الأمان", Icons.Default.Shield) }
             item {
                 SettingsCard {
-                    SettingRow("تأكيد قبل الاتصال") {
-                        Switch(checked = requireConfirm, onCheckedChange = { requireConfirm = it })
-                    }
-                    HorizontalDivider()
-                    SettingRow("التشفير") {
+                    SettingRow("التشفير", sub = "على قناتي التحكم والبيانات") {
                         Row(
-                            modifier = Modifier.wrapContentSize(),
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Icons.Default.Lock, null, tint = Success, modifier = Modifier.size(16.dp))
-                            Text("TLS 1.3", style = MaterialTheme.typography.labelMedium, color = Success, fontWeight = FontWeight.SemiBold)
+                            Text("TLS 1.2+", style = MaterialTheme.typography.labelMedium, color = Success, fontWeight = FontWeight.SemiBold)
                         }
                     }
                     HorizontalDivider()
-                    SettingRow("الأجهزة الموثوقة") {
-                        IconButton(onClick = {}) { Icon(Icons.Default.ChevronRight, null) }
+                    SettingRow("الأجهزة المقترنة", sub = "${pairedDevices.size} جهاز") {
+                        IconButton(onClick = { showTrusted = true }) { Icon(Icons.Default.ChevronRight, "عرض") }
                     }
                 }
             }
@@ -140,16 +129,61 @@ fun SettingsScreen(onBack: () -> Unit) {
             item { SectionHeader("حول التطبيق", Icons.Default.Info) }
             item {
                 SettingsCard {
-                    SettingRow("الإصدار") { Text("0.1.0", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    HorizontalDivider()
-                    SettingRow("الخصوصية") { IconButton(onClick = {}) { Icon(Icons.Default.ChevronRight, null) } }
-                    HorizontalDivider()
-                    SettingRow("مكتبات مفتوحة المصدر") { IconButton(onClick = {}) { Icon(Icons.Default.ChevronRight, null) } }
+                    SettingRow("الإصدار") {
+                        Text(appVersion, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
 
             item { Spacer(Modifier.height(32.dp)) }
         }
+    }
+
+    if (editingName) {
+        AlertDialog(
+            onDismissRequest = { editingName = false },
+            title = { Text("اسم الجهاز") },
+            text = {
+                OutlinedTextField(
+                    value = nameDraft,
+                    onValueChange = { nameDraft = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { onDeviceNameChange(nameDraft); editingName = false }) { Text("حفظ") }
+            },
+            dismissButton = { TextButton(onClick = { editingName = false }) { Text("إلغاء") } }
+        )
+    }
+
+    if (showTrusted) {
+        AlertDialog(
+            onDismissRequest = { showTrusted = false },
+            title = { Text("الأجهزة المقترنة") },
+            text = {
+                if (pairedDevices.isEmpty()) {
+                    Text("لا توجد أجهزة مقترنة بعد.")
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pairedDevices.forEach { device ->
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(device.deviceName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(device.ip, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                TextButton(onClick = { onForgetDevice(device.deviceId) }) { Text("نسيان") }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showTrusted = false }) { Text("إغلاق") } }
+        )
     }
 }
 

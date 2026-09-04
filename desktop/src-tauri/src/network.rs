@@ -161,6 +161,50 @@ lazy_static::lazy_static! {
     /// Per-IP connection counter for the control port: (count, window_start).
     static ref AUTH_ATTEMPTS: Arc<Mutex<HashMap<String, (u32, Instant)>>> =
         Arc::new(Mutex::new(HashMap::new()));
+
+    /// Short pairing code shown in the UI for phones that cannot scan the QR,
+    /// with the moment it was issued. Valid for PAIRING_CODE_TTL.
+    static ref PAIRING_CODE: Arc<Mutex<Option<(String, Instant)>>> = Arc::new(Mutex::new(None));
+
+    /// (device_id, device_name, data_port) echoed back when a phone pairs by code.
+    static ref PAIRING_IDENTITY: Arc<Mutex<(String, String, u16)>> =
+        Arc::new(Mutex::new((String::new(), String::new(), 50322)));
+}
+
+/// Publish the identity a code-pairing phone needs to store alongside the pin.
+pub fn set_pairing_identity(device_id: &str, device_name: &str, data_port: u16) {
+    *lock(&PAIRING_IDENTITY) = (device_id.to_string(), device_name.to_string(), data_port);
+}
+
+/// How long a manually-typed pairing code stays valid.
+const PAIRING_CODE_TTL: Duration = Duration::from_secs(300);
+
+/// Issue (or reuse) the short pairing code. Regenerates once expired.
+pub fn pairing_code() -> AppResult<String> {
+    let mut slot = lock(&PAIRING_CODE);
+    if let Some((code, issued)) = slot.as_ref() {
+        if issued.elapsed() < PAIRING_CODE_TTL {
+            return Ok(code.clone());
+        }
+    }
+    // 8 digits from the system RNG — short enough to type, and only useful
+    // within the TTL against a peer that must also prove it holds the cert.
+    use ring::rand::SecureRandom;
+    let mut buf = [0u8; 4];
+    ring::rand::SystemRandom::new()
+        .fill(&mut buf)
+        .map_err(|_| AppError::Security("system RNG unavailable".into()))?;
+    let code = format!("{:08}", u32::from_be_bytes(buf) % 100_000_000);
+    *slot = Some((code.clone(), Instant::now()));
+    Ok(code)
+}
+
+/// The active, unexpired code — `None` once it has timed out.
+fn active_pairing_code() -> Option<String> {
+    let slot = lock(&PAIRING_CODE);
+    slot.as_ref()
+        .filter(|(_, issued)| issued.elapsed() < PAIRING_CODE_TTL)
+        .map(|(code, _)| code.clone())
 }
 
 /// A control connection with no traffic for this long is considered dead.
@@ -622,6 +666,38 @@ async fn handle_control_connection(tls: TlsServerStream, peer_ip: String) {
     println!("[WS] device disconnected: {device_id} ({peer_ip})");
 }
 
+/// Prove to a pairing phone that we hold the short code, without ever sending
+/// the code itself. The HMAC covers the phone's nonce *and* our certificate
+/// fingerprint, so a man in the middle that swapped the certificate cannot
+/// produce a value the phone will accept.
+fn build_pair_code_proof(nonce: &str) -> serde_json::Value {
+    let Some(code) = active_pairing_code() else {
+        return json!({
+            "type": "PAIR_CODE_ERROR",
+            "error": "لا يوجد كود اقتران فعّال — اعرض الكود في تطبيق الكمبيوتر"
+        });
+    };
+    if nonce.len() < 16 {
+        return json!({ "type": "PAIR_CODE_ERROR", "error": "nonce غير صالح" });
+    }
+
+    let fingerprint = tls_fingerprint();
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, code.as_bytes());
+    let mut message = String::with_capacity(nonce.len() + fingerprint.len());
+    message.push_str(nonce);
+    message.push_str(&fingerprint);
+    let tag = ring::hmac::sign(&key, message.as_bytes());
+
+    let (device_id, device_name, data_port) = lock(&PAIRING_IDENTITY).clone();
+    json!({
+        "type": "PAIR_CODE_PROOF",
+        "hmac": hex::encode(tag.as_ref()),
+        "device_id": device_id,
+        "device_name": device_name,
+        "data_port": data_port,
+    })
+}
+
 /// Verify the peer's AUTH_RESPONSE and open a session. `None` = reject.
 async fn authenticate<R, W>(
     read: &mut R,
@@ -642,6 +718,15 @@ where
 
     let Message::Text(text) = msg else { return None };
     let parsed = serde_json::from_str::<serde_json::Value>(&text).ok()?;
+
+    // A phone pairing by typed code asks us to prove we know that code before it
+    // will trust our certificate. Answer the proof and close: it reconnects
+    // normally once it has pinned the fingerprint.
+    if parsed["type"].as_str() == Some("PAIR_CODE_VERIFY") {
+        let response = build_pair_code_proof(parsed["nonce"].as_str().unwrap_or(""));
+        let _ = write.send(Message::Text(response.to_string())).await;
+        return None;
+    }
 
     if parsed["type"].as_str() != Some("AUTH_RESPONSE") {
         return None;

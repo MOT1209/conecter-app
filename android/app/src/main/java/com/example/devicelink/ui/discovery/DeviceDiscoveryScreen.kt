@@ -28,6 +28,7 @@ fun DeviceDiscoveryScreen(
     onScanQR: () -> Unit,
     onScanAgain: () -> Unit,
     onEnterCode: () -> Unit,
+    isConnected: Boolean = false,
 ) {
     var search by remember { mutableStateOf("") }
     val filtered = if (search.isBlank()) devices else devices.filter { it.name.contains(search, true) }
@@ -111,7 +112,7 @@ fun DeviceDiscoveryScreen(
                                 Text(device.name, style = MaterialTheme.typography.headlineSmall)
                                 Text("Windows · ${device.ipAddress}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            StatusBadge(online = true)
+                            StatusBadge(online = isConnected)
                             Spacer(Modifier.width(6.dp))
                             Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }

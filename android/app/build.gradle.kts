@@ -58,7 +58,8 @@ android {
     buildFeatures {
       compose = true
       aidl = false
-      buildConfig = false
+      // Settings shows the real app version via BuildConfig.VERSION_NAME.
+      buildConfig = true
       shaders = false
     }
 

@@ -155,6 +155,11 @@ class DatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME
         db.insertWithOnConflict(TABLE_TRANSFERS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
+    /** Delete every transfer record. Backs the "حذف السجل" action. */
+    fun clearTransfers() {
+        writableDatabase.delete(TABLE_TRANSFERS, null, null)
+    }
+
     fun getTransferHistory(): List<Map<String, Any>> {
         val list = mutableListOf<Map<String, Any>>()
         val db = this.readableDatabase

@@ -59,10 +59,53 @@ object SecureChannel {
     /** Build an [SSLSocketFactory] that trusts only the pinned certificate. */
     fun pinnedSocketFactory(fingerprint: String): SSLSocketFactory {
         val trustManager = PinnedTrustManager(fingerprint)
-        val context = SSLContext.getInstance("TLSv1.2")
+        // "TLS" negotiates the best available version (1.3 on API 29+), instead
+        // of pinning the protocol to 1.2.
+        val context = SSLContext.getInstance("TLS")
         context.init(null, arrayOf(trustManager), SecureRandom())
         return context.socketFactory
     }
+
+    /**
+     * Trust manager for the **code-pairing handshake only**: it records the
+     * certificate the peer presents instead of validating it. On its own this
+     * trusts nothing — the certificate is only accepted afterwards, once the
+     * peer proves it knows the pairing code via an HMAC that covers this exact
+     * fingerprint. A man in the middle would be recorded here and then rejected.
+     */
+    class CapturingTrustManager : X509TrustManager {
+        @Volatile var seenFingerprint: String? = null
+            private set
+
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+            val leaf = chain?.firstOrNull()
+                ?: throw java.security.cert.CertificateException("الخادم لم يقدّم أي شهادة")
+            seenFingerprint = sha256Hex(leaf.encoded)
+        }
+
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+            throw java.security.cert.CertificateException("غير مدعوم")
+        }
+
+        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+    }
+
+    /** Socket factory paired with [CapturingTrustManager] for code pairing. */
+    fun capturingSocketFactory(trustManager: CapturingTrustManager): SSLSocketFactory {
+        val context = SSLContext.getInstance("TLS")
+        context.init(null, arrayOf(trustManager), SecureRandom())
+        return context.socketFactory
+    }
+
+    /** HMAC-SHA256 keyed by the pairing code, lowercase hex. */
+    fun hmacSha256Hex(key: String, message: ByteArray): String {
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(javax.crypto.spec.SecretKeySpec(key.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        return mac.doFinal(message).toHex()
+    }
+
+    /** Compare two hex strings without leaking where they differ. */
+    fun constantTimeEqualsHex(a: String, b: String): Boolean = constantTimeEquals(a, b)
 
     fun pinnedTrustManager(fingerprint: String): X509TrustManager = PinnedTrustManager(fingerprint)
 

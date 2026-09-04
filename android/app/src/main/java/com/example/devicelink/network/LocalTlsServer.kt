@@ -60,7 +60,9 @@ object LocalTlsServer {
         val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
         kmf.init(store, PASSWORD)
 
-        val sslContext = SSLContext.getInstance("TLSv1.2")
+        // "TLS" negotiates the best mutually supported version rather than
+        // capping the data channel at 1.2.
+        val sslContext = SSLContext.getInstance("TLS")
         sslContext.init(kmf.keyManagers, null, SecureRandom())
 
         return sslContext.serverSocketFactory.also { cachedFactory = it }
