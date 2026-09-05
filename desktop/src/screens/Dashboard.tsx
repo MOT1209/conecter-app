@@ -50,6 +50,7 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh, onControl
   const [clipboardContent, setClipboardContent] = useState('');
   const [clipboardSyncEnabled, setClipboardSyncEnabled] = useState(true);
   const [fingerprint, setFingerprint] = useState('');
+  const [pairingCode, setPairingCode] = useState('');
 
   const activeTransfers = transfers.filter(t => t.status === 'transferring' || t.status === 'paused');
   const recentTransfers = transfers.slice(0, 5);
@@ -91,6 +92,22 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh, onControl
       .catch(() => {});
 
     return () => { cancelled = true; };
+  }, [systemInfo]);
+
+  // The typed pairing code expires after 5 minutes; keep a fresh one on screen.
+  useEffect(() => {
+    if (!systemInfo) return;
+    let cancelled = false;
+
+    const fetchCode = () => {
+      invoke<string>('get_pairing_code')
+        .then(code => { if (!cancelled) setPairingCode(code); })
+        .catch(() => {});
+    };
+
+    fetchCode();
+    const timer = setInterval(fetchCode, 60_000);
+    return () => { cancelled = true; clearInterval(timer); };
   }, [systemInfo]);
 
   // Handle clipboard paste
@@ -251,6 +268,20 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh, onControl
                 </div>
                 <div className="qr-ip text-secondary">
                   {systemInfo.ip}:{systemInfo.port}
+                </div>
+
+                {/* Typed-code fallback for phones that cannot use the camera. */}
+                <div className="qr-code-label" style={{ marginTop: 14 }}>
+                  أو أدخل هذا الكود في الهاتف
+                </div>
+                <div
+                  className="qr-code-value mono"
+                  style={{ letterSpacing: '0.28em', fontVariantNumeric: 'tabular-nums' }}
+                >
+                  {pairingCode || '••••••••'}
+                </div>
+                <div className="qr-ip text-secondary" style={{ font: 'var(--type-body-sm)' }}>
+                  صالح 5 دقائق · لا يُرسل الكود عبر الشبكة
                 </div>
               </>
             )}
