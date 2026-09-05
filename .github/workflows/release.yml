@@ -170,6 +170,10 @@ jobs:
 
       - name: Build Tauri bundles
         working-directory: desktop
+        env:
+          # Signs the updater artifacts so installed apps accept the update.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx tauri build --target ${{ matrix.rust-target }}
 
       - name: Stage renamed installers (Windows)
@@ -180,6 +184,26 @@ jobs:
           B="desktop/src-tauri/target/${{ matrix.rust-target }}/release/bundle"
           cp "$(ls "$B"/msi/*.msi  | head -n1)" "dist/Wasl-${VERSION}_x64_en-US.msi"
           cp "$(ls "$B"/nsis/*.exe | head -n1)" "dist/Wasl-${VERSION}_x64-setup.exe"
+
+          # Updater bundle + its detached signature, and the manifest installed
+          # apps poll. The .sig is what proves the update is genuinely ours.
+          SIG_SRC="$(ls "$B"/nsis/*-setup.exe.sig | head -n1)"
+          cp "$(ls "$B"/nsis/*-setup.exe | head -n1)" "dist/Wasl-${VERSION}_x64-setup.nsis.zip" 2>/dev/null || true
+          cp "$SIG_SRC" "dist/Wasl-${VERSION}_x64-setup.exe.sig"
+
+          SIG="$(cat "$SIG_SRC")"
+          NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          URL="https://github.com/MOT1209/wasl-releases/releases/download/v${VERSION}/Wasl-${VERSION}_x64-setup.exe"
+          cat > dist/latest.json <<EOF
+          {
+            "version": "${VERSION}",
+            "notes": "تحديث وصل ${VERSION}",
+            "pub_date": "${NOW}",
+            "platforms": {
+              "windows-x86_64": { "signature": "${SIG}", "url": "${URL}" }
+            }
+          }
+          EOF
 
       - uses: actions/upload-artifact@v4
         with:
@@ -215,14 +239,20 @@ jobs:
 
       - run: find artifacts -type f -print
 
+      # Published to the PUBLIC releases repo: the source repo is private, and
+      # auto-update needs download URLs reachable without a token.
       - uses: softprops/action-gh-release@v2
         with:
+          repository: MOT1209/wasl-releases
+          token: ${{ secrets.RELEASES_REPO_TOKEN }}
           tag_name: ${{ needs.meta.outputs.tag }}
           name: Wasl ${{ needs.meta.outputs.version }}
-          generate_release_notes: true
+          generate_release_notes: false
           prerelease: ${{ needs.meta.outputs.prerelease == 'true' }}
           fail_on_unmatched_files: true
           files: |
             artifacts/Wasl-*.apk
             artifacts/Wasl-*.msi
             artifacts/Wasl-*-setup.exe
+            artifacts/Wasl-*-setup.exe.sig
+            artifacts/latest.json

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
-import { Monitor, Shield, FolderOpen, Globe, Moon, Sun, Info, Clipboard } from 'lucide-react';
+import { Monitor, Shield, FolderOpen, Globe, Moon, Sun, Info, Clipboard, Download } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
+import { checkForUpdate, installUpdate, UpdateInfo } from '../lib/updater';
 
 interface Props { theme: 'light' | 'dark'; onThemeChange: (t: 'light' | 'dark') => void; }
 
@@ -66,6 +67,10 @@ function usePref(key: string, fallback: boolean) {
 
 export function SettingsScreen({ theme, onThemeChange }: Props) {
   const [systemInfo, setSystemInfo] = useState<{ device_name: string; tls_fingerprint: string } | null>(null);
+  const [autostart, setAutostart] = useState(true);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [updateState, setUpdateState] = useState<'idle' | 'checking' | 'installing'>('idle');
+  const [updateProgress, setUpdateProgress] = useState(0);
   const [clipboardSync, setClipboardSync] = useState(true);
   const [clipboardAuto, setClipboardAuto] = useState(true);
   const [autoDiscover, setAutoDiscover] = usePref('autoDiscover', true);
@@ -77,7 +82,29 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
     invoke<{ device_name: string; tls_fingerprint: string }>('get_system_info')
       .then(setSystemInfo)
       .catch(() => {});
+    invoke<boolean>('get_autostart_enabled').then(setAutostart).catch(() => {});
+    checkForUpdate().then(setUpdate).catch(() => {});
   }, []);
+
+  const handleAutostart = async (v: boolean) => {
+    setAutostart(v);
+    try { await invoke('set_autostart_enabled', { enabled: v }); } catch {}
+  };
+
+  const handleCheckUpdate = async () => {
+    setUpdateState('checking');
+    setUpdate(await checkForUpdate());
+    setUpdateState('idle');
+  };
+
+  const handleInstallUpdate = async () => {
+    setUpdateState('installing');
+    try {
+      await installUpdate(setUpdateProgress);   // relaunches on success
+    } catch {
+      setUpdateState('idle');
+    }
+  };
 
   const handleClipboardSync = async (v: boolean) => {
     setClipboardSync(v);
@@ -127,6 +154,10 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
         <div className="divider" style={{ margin: 0 }} />
         <SettingRow label="إعادة الاتصال التلقائي" sub="إعادة المحاولة عند انقطاع الاتصال">
           <Toggle label="إعادة الاتصال التلقائي" checked={autoReconnect} onChange={setAutoReconnect} />
+        </SettingRow>
+        <div className="divider" style={{ margin: 0 }} />
+        <SettingRow label="التشغيل مع بدء ويندوز" sub="يبقى وصل جاهزاً لاستقبال الملفات دون فتحه">
+          <Toggle label="التشغيل مع بدء ويندوز" checked={autostart} onChange={handleAutostart} />
         </SettingRow>
         <div className="divider" style={{ margin: 0 }} />
         <SettingRow label="النقل عبر الإنترنت" sub="غير متاح بعد — النقل يتم عبر الشبكة المحلية فقط">
@@ -184,6 +215,29 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
               : '…'}
           </span>
         </SettingRow>
+      </Section>
+
+      {/* Updates */}
+      <Section title="التحديثات" icon={<Download size={16} />}>
+        {update ? (
+          <SettingRow label={`يتوفر الإصدار ${update.version}`} sub={update.notes || 'اضغط للتحديث وإعادة التشغيل'}>
+            <button
+              className="btn btn-sm btn-primary"
+              disabled={updateState === 'installing'}
+              onClick={handleInstallUpdate}
+            >
+              {updateState === 'installing'
+                ? `جارٍ التحديث ${Math.round(updateProgress * 100)}%`
+                : 'تحديث الآن'}
+            </button>
+          </SettingRow>
+        ) : (
+          <SettingRow label="التحديث التلقائي" sub="يفحص وصل وجود إصدار أحدث عند التشغيل">
+            <button className="btn btn-sm btn-secondary" disabled={updateState === 'checking'} onClick={handleCheckUpdate}>
+              {updateState === 'checking' ? 'جارٍ الفحص…' : 'بحث عن تحديثات'}
+            </button>
+          </SettingRow>
+        )}
       </Section>
 
       {/* About */}

@@ -61,6 +61,23 @@ fun MainNavigation(onThemeChanged: (Boolean) -> Unit = {}) {
         )
     }
 
+    // A newer signed APK was published: Android cannot install it silently, so
+    // ask, then hand the download to the system installer.
+    val availableUpdate by vm.availableUpdate.collectAsStateWithLifecycle()
+    availableUpdate?.let { update ->
+        AlertDialog(
+            onDismissRequest = { vm.dismissUpdate() },
+            title = { Text("يتوفر تحديث ${update.version}") },
+            text = { Text(update.notes.ifBlank { "إصدار جديد من وصل جاهز للتثبيت." }) },
+            confirmButton = {
+                TextButton(onClick = { vm.downloadUpdate(); vm.dismissUpdate() }) { Text("تحديث الآن") }
+            },
+            dismissButton = {
+                TextButton(onClick = { vm.dismissUpdate() }) { Text("لاحقًا") }
+            }
+        )
+    }
+
     // Tapping a discovered-but-unpaired device lands here: mDNS cannot hand us
     // the certificate fingerprint, so route the user to scan the desktop's QR.
     pairingRequired?.let { device ->

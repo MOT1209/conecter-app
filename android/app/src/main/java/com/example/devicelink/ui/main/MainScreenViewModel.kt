@@ -8,6 +8,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.devicelink.TransferForegroundService
 import com.example.devicelink.ui.util.copyUriToCache
+import com.example.devicelink.update.AvailableUpdate
+import com.example.devicelink.update.fetchLatestRelease
+import com.example.devicelink.update.installDownloadedApk
+import com.example.devicelink.update.startApkDownload
 import kotlinx.coroutines.Dispatchers
 import com.example.devicelink.data.SettingsRepository
 import com.example.devicelink.data.db.DatabaseHelper
@@ -85,7 +89,53 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     fun downloadPath(): String =
         java.io.File(getApplication<Application>().getExternalFilesDir(null), "Wasl").absolutePath
 
+    // ─── In-app update ───────────────────────────────────────────────────────
+
+    private val _availableUpdate = MutableStateFlow<AvailableUpdate?>(null)
+    val availableUpdate: StateFlow<AvailableUpdate?> = _availableUpdate.asStateFlow()
+
+    /** Look for a newer published APK. Silent when already current or offline. */
+    fun checkForUpdate(manual: Boolean = false) {
+        viewModelScope.launch {
+            val found = fetchLatestRelease()
+            _availableUpdate.value = found
+            if (manual && found == null) _message.value = "أنت على أحدث إصدار"
+        }
+    }
+
+    /** Download the update; the system installer takes over when it lands. */
+    fun downloadUpdate() {
+        val update = _availableUpdate.value ?: return
+        val app = getApplication<Application>()
+        _message.value = "جارٍ تنزيل التحديث ${update.version}…"
+        val id = startApkDownload(app, update)
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val dm = app.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+            // Poll until the download finishes, then hand it to the installer.
+            while (true) {
+                kotlinx.coroutines.delay(1000)
+                val status = dm.query(android.app.DownloadManager.Query().setFilterById(id))
+                    ?.use { c ->
+                        if (!c.moveToFirst()) null
+                        else c.getInt(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_STATUS))
+                    } ?: break
+                if (status == android.app.DownloadManager.STATUS_SUCCESSFUL) {
+                    installDownloadedApk(app, update.version)
+                    break
+                }
+                if (status == android.app.DownloadManager.STATUS_FAILED) {
+                    _message.value = "فشل تنزيل التحديث"
+                    break
+                }
+            }
+        }
+    }
+
+    fun dismissUpdate() { _availableUpdate.value = null }
+
     init {
+        checkForUpdate()
         if (settings.autoDiscover.value) discoveryManager.startDiscovery()
         linkClient.setDeviceName(settings.deviceName.value)
         tcpReceiver.start()
