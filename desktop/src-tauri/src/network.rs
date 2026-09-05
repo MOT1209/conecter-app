@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::fs::OpenOptions;
-use std::io::Write;
 use std::net::UdpSocket;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -10,7 +9,7 @@ use mdns_sd::{ServiceDaemon, ServiceInfo};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -28,7 +27,9 @@ use crate::security;
 // ─── Tunables ─────────────────────────────────────────────────────────────────
 
 /// How long the sender waits for the user to accept an incoming transfer.
-const APPROVAL_TIMEOUT: Duration = Duration::from_secs(30);
+/// 30s proved too short in practice — the request expired before the user
+/// noticed the window.
+const APPROVAL_TIMEOUT: Duration = Duration::from_secs(60);
 /// Minimum interval between progress persists/emits — protects flash storage.
 const PROGRESS_FLUSH_INTERVAL: Duration = Duration::from_millis(500);
 /// Progress jump that forces a flush even inside the interval.
@@ -853,6 +854,16 @@ async fn handle_transfer_request(
     let (tx, rx) = oneshot::channel::<bool>();
     lock(&PENDING_APPROVAL).insert(transfer_id.clone(), tx);
 
+    // A consent prompt the user never sees is a failed transfer: raise the
+    // window so the request cannot expire behind another app.
+    if let Some(handle) = lock(&APP_HANDLE).as_ref() {
+        if let Some(window) = handle.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    }
+
     emit(
         "transfer-request",
         TransferRequestEvent {
@@ -1088,7 +1099,7 @@ async fn handle_tcp_transfer(mut socket: TlsServerStream) {
         return;
     }
 
-    let (mut file, file_path) = match create_unique_file(&downloads_dir, &safe_name) {
+    let (std_file, file_path) = match create_unique_file(&downloads_dir, &safe_name) {
         Some(pair) => pair,
         None => {
             eprintln!("[TCP] cannot create an output file for {safe_name:?}");
@@ -1096,6 +1107,8 @@ async fn handle_tcp_transfer(mut socket: TlsServerStream) {
             return;
         }
     };
+    // Async handle: a blocking write per megabyte stalled a tokio worker.
+    let mut file = tokio::fs::File::from_std(std_file);
 
     log_transfer(
         &transfer_id,
@@ -1116,6 +1129,7 @@ async fn handle_tcp_transfer(mut socket: TlsServerStream) {
     // only guard transport corruption, so verify the file against the hash from
     // the transfer request before declaring success.
     let mut whole_file = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut chunk_buf = vec![0u8; MAX_CHUNK_BYTES];
 
     loop {
         {
@@ -1154,8 +1168,9 @@ async fn handle_tcp_transfer(mut socket: TlsServerStream) {
             return;
         }
 
-        let mut data_buf = vec![0u8; data_len];
-        if socket.read_exact(&mut data_buf).await.is_err() {
+        // Reuse one buffer instead of allocating a megabyte per chunk.
+        let data_buf = &mut chunk_buf[..data_len];
+        if socket.read_exact(data_buf).await.is_err() {
             eprintln!("[TCP] truncated data on chunk #{chunk_index}");
             fail_transfer(&transfer_id, &safe_name);
             return;
@@ -1168,7 +1183,7 @@ async fn handle_tcp_transfer(mut socket: TlsServerStream) {
             return;
         }
 
-        let computed = ring::digest::digest(&ring::digest::SHA256, &data_buf);
+        let computed = ring::digest::digest(&ring::digest::SHA256, data_buf);
         if computed.as_ref() != checksum_buf {
             eprintln!("[TCP] checksum mismatch on chunk #{chunk_index} — aborting");
             let _ = std::fs::remove_file(&file_path);
@@ -1176,12 +1191,12 @@ async fn handle_tcp_transfer(mut socket: TlsServerStream) {
             return;
         }
 
-        if let Err(e) = file.write_all(&data_buf) {
+        if let Err(e) = file.write_all(data_buf).await {
             eprintln!("[TCP] disk write error on chunk #{chunk_index}: {e}");
             fail_transfer(&transfer_id, &safe_name);
             return;
         }
-        whole_file.update(&data_buf);
+        whole_file.update(data_buf);
 
         total_received += data_len as u64;
 
@@ -1221,7 +1236,7 @@ async fn handle_tcp_transfer(mut socket: TlsServerStream) {
         }
     }
 
-    let _ = file.flush();
+    let _ = file.flush().await;
 
     // Verify the whole file against the hash the sender committed to up front.
     if !meta.checksum.is_empty() {

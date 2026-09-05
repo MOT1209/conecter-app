@@ -108,11 +108,17 @@ class TcpReceiver(
             val downloadsDir = File(context.getExternalFilesDir(null), "Wasl").also { it.mkdirs() }
             val originalName = pendingTransferNames.remove(transferId) ?: approved.fileName
             val tempFile = File(downloadsDir, "incoming_$transferId.tmp")
-            val fos = FileOutputStream(tempFile)
+            val fos = java.io.BufferedOutputStream(FileOutputStream(tempFile), 256 * 1024)
+            val ins2 = java.io.BufferedInputStream(ins, 256 * 1024)
 
             // Whole-file digest — per-chunk checksums come from the sender, so the
             // file is verified against the hash from the offer before it is kept.
             val wholeFile = MessageDigest.getInstance("SHA-256")
+            // Reused per chunk instead of allocating a fresh digest and a fresh
+            // 1 MB array for every megabyte received.
+            val chunkDigest = MessageDigest.getInstance("SHA-256")
+            val dataBuf = ByteArray(CHUNK_SIZE_LIMIT)
+            val checksumBuf = ByteArray(32)
 
             var totalReceived = 0L
             var chunkIndex = 0
@@ -128,7 +134,7 @@ class TcpReceiver(
 
             while (true) {
                 // Read 8-byte frame header
-                val hRead = ins.readNBytes(header, 0, 8)
+                val hRead = ins2.readNBytes(header, 0, 8)
                 if (hRead < 8) break // end of stream
 
                 val idx     = header.toInt32BE(0)
@@ -139,16 +145,17 @@ class TcpReceiver(
                     break
                 }
 
-                val data = ins.readNBytes(dataLen)
-                if (data.size < dataLen) { Log.e(TAG, "Truncated data on chunk #$idx"); break }
-
-                val checksumBuf = ins.readNBytes(32)
-                if (checksumBuf.size < 32) { Log.e(TAG, "Truncated checksum on chunk #$idx"); break }
+                if (ins2.readNBytes(dataBuf, 0, dataLen) < dataLen) {
+                    Log.e(TAG, "Truncated data on chunk #$idx"); break
+                }
+                if (ins2.readNBytes(checksumBuf, 0, 32) < 32) {
+                    Log.e(TAG, "Truncated checksum on chunk #$idx"); break
+                }
 
                 // Verify SHA-256
-                val md = MessageDigest.getInstance("SHA-256")
-                val computed = md.digest(data)
-                if (!computed.contentEquals(checksumBuf)) {
+                chunkDigest.reset()
+                chunkDigest.update(dataBuf, 0, dataLen)
+                if (!chunkDigest.digest().contentEquals(checksumBuf)) {
                     Log.e(TAG, "Checksum mismatch on chunk #$idx — aborting")
                     fos.close()
                     tempFile.delete()
@@ -156,8 +163,8 @@ class TcpReceiver(
                     return@withContext
                 }
 
-                fos.write(data)
-                wholeFile.update(data)
+                fos.write(dataBuf, 0, dataLen)
+                wholeFile.update(dataBuf, 0, dataLen)
                 totalReceived += dataLen
                 chunkIndex++
 

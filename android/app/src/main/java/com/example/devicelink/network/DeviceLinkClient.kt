@@ -85,6 +85,15 @@ class DeviceLinkClient(
     /** Desktop's Ed25519 public key, verified during the last handshake. */
     @Volatile private var verifiedServerKey: String? = null
 
+    /**
+     * Bumped on every [connectToPC]. A connection coroutine only touches shared
+     * state while it is still the current one: closing the old client makes its
+     * coroutine run `finally` *after* a newer connection may already have
+     * authenticated, and without this guard it wiped the new session's token and
+     * stopped its heartbeat — which broke transfers in both directions.
+     */
+    private val connectionEpoch = java.util.concurrent.atomic.AtomicInteger(0)
+
     private var client: HttpClient? = null
 
     private fun buildClient(fingerprint: String): HttpClient = HttpClient(OkHttp) {
@@ -175,23 +184,29 @@ class DeviceLinkClient(
             return
         }
 
+        val myEpoch = connectionEpoch.incrementAndGet()
+
         coroutineScope.launch {
             val httpClient = buildClient(pin).also {
                 client?.let { old -> runCatching { old.close() } }
                 client = it
             }
+            // True only while this coroutine owns the live connection.
+            fun current() = connectionEpoch.get() == myEpoch
 
             try {
                 Log.d(tag, "Connecting to wss://$ip:$port")
                 httpClient.wss(host = ip, port = port, path = "/control") {
+                    if (!current()) return@wss
                     wsSession = this
 
                     // ── Authenticate before the connection counts as usable ──
                     if (!performHandshake(this, ip)) {
                         Log.e(tag, "فشلت المصادقة مع الكمبيوتر")
-                        _isConnected.value = false
+                        if (current()) _isConnected.value = false
                         return@wss
                     }
+                    if (!current()) return@wss
 
                     _isConnected.value = true
                     _authError.value = null
@@ -208,14 +223,19 @@ class DeviceLinkClient(
                 }
             } catch (e: Exception) {
                 Log.e(tag, "WebSocket connection failed", e)
-                _authError.value = e.message
-                _isConnected.value = false
+                if (current()) {
+                    _authError.value = e.message
+                    _isConnected.value = false
+                }
             } finally {
-                _isConnected.value = false
-                wsSession = null
-                sessionToken = null
-                SessionRegistry.token = null
-                stopHeartbeat()
+                // A superseded connection must not clear the newer one's state.
+                if (current()) {
+                    _isConnected.value = false
+                    wsSession = null
+                    sessionToken = null
+                    SessionRegistry.token = null
+                    stopHeartbeat()
+                }
             }
         }
     }
@@ -619,7 +639,10 @@ class DeviceLinkClient(
                 _currentTransfer.value = _currentTransfer.value?.copy(status = "TRANSFERRING")
                 Log.d(tag, "Opening pinned TLS data channel to $ip:$port")
                 socket = SecureChannel.connectPinned(ip, port, pin)
-                val outputStream = socket.outputStream
+                // Buffered: the four unbuffered writes per chunk (two of them
+                // 4 bytes) each became their own TLS record, which was mostly
+                // framing overhead.
+                val outputStream = java.io.BufferedOutputStream(socket.outputStream, 64 * 1024)
 
                 // Preamble: transfer_id (36 bytes) + session token (36 bytes).
                 // The desktop refuses the stream unless both match a transfer the
@@ -631,6 +654,9 @@ class DeviceLinkClient(
                 fis = FileInputStream(file)
 
                 val buffer = ByteArray(1024 * 1024) // 1 MB chunks
+                // One digest instance, reset per chunk, instead of allocating a
+                // new SHA-256 for every megabyte.
+                val chunkDigest = MessageDigest.getInstance("SHA-256")
                 var bytesRead: Int
                 var chunkIndex = 0
                 var totalBytesSent = 0L
@@ -651,9 +677,9 @@ class DeviceLinkClient(
                         if (!isActive) break
                     }
 
-                    val md = MessageDigest.getInstance("SHA-256")
-                    md.update(buffer, 0, bytesRead)
-                    val chunkChecksum = md.digest()
+                    chunkDigest.reset()
+                    chunkDigest.update(buffer, 0, bytesRead)
+                    val chunkChecksum = chunkDigest.digest()
 
                     // Binary Frame Header
                     // Chunk Index (4 bytes)

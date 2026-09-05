@@ -128,6 +128,13 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
      * we already learned from its QR code.
      */
     fun connectToDevice(device: DiscoveredDevice) {
+        // Already linked to this device: reconnecting would tear down a healthy
+        // session for nothing (and every teardown risks racing the new one).
+        if (isConnected.value && _connectedDevice.value?.id == device.id) {
+            _message.value = "متصل بالفعل بـ ${device.name}"
+            return
+        }
+
         val fingerprint = pairingStore.fingerprintFor(device.id, device.ipAddress)
         if (fingerprint == null) {
             _pairingRequired.value = device

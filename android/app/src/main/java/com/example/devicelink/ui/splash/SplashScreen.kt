@@ -1,6 +1,7 @@
 package com.example.devicelink.ui.splash
 
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -10,8 +11,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import com.example.devicelink.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -42,22 +46,12 @@ fun SplashScreen(onFinished: () -> Unit) {
                 .alpha(alpha.value)
                 .scale(scale.value)
         ) {
-            /* Logo mark */
-            Box(
-                modifier = Modifier
-                    .size(80.dp)
-                    .background(
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = RoundedCornerShape(24.dp)
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "⇄",
-                    fontSize = 36.sp,
-                    color = Color.White
-                )
-            }
+            /* Logo mark — the same artwork as the launcher icon */
+            Image(
+                painter = painterResource(R.drawable.logo_wasl),
+                contentDescription = null,
+                modifier = Modifier.size(80.dp).clip(RoundedCornerShape(24.dp))
+            )
 
             Text(
                 text = "وصل",

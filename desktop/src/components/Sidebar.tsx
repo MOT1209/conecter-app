@@ -1,4 +1,5 @@
-import { Home, History, Settings, Monitor, Smartphone, Plus, Link } from 'lucide-react';
+import { Home, History, Settings, Monitor, Smartphone, Plus } from 'lucide-react';
+import waslLogo from '../assets/logo.png';
 import { Device } from './DeviceCard';
 
 type Page = 'dashboard' | 'history' | 'settings';
@@ -21,7 +22,10 @@ export function Sidebar({ currentPage, onNavigate, connectedDevices, onAddDevice
     <aside className="sidebar">
       {/* Logo */}
       <div className="sidebar__logo">
-        <div className="sidebar__logo-icon"><Link size={20} /></div>
+        {/* Same mark as the window/installer icon, not a generic glyph. */}
+        <div className="sidebar__logo-icon">
+          <img src={waslLogo} alt="" width={22} height={22} />
+        </div>
         <span className="sidebar__logo-text">وصل</span>
       </div>
 
