@@ -169,7 +169,7 @@ lazy_static::lazy_static! {
 
     /// (device_id, device_name, data_port) echoed back when a phone pairs by code.
     static ref PAIRING_IDENTITY: Arc<Mutex<(String, String, u16)>> =
-        Arc::new(Mutex::new((String::new(), String::new(), 50322)));
+        Arc::new(Mutex::new((String::new(), String::new(), crate::DATA_PORT)));
 }
 
 /// Publish the identity a code-pairing phone needs to store alongside the pin.
@@ -252,7 +252,7 @@ pub fn init_db() -> AppResult<()> {
     let mut db_path = dirs::data_local_dir().unwrap_or_else(std::env::temp_dir);
     db_path.push("Wasl");
     std::fs::create_dir_all(&db_path)?;
-    db_path.push("devicelink_desktop.db");
+    db_path.push("wasl_desktop.db");
 
     let path_str = db_path.to_string_lossy().to_string();
     *lock(&DB_PATH) = Some(path_str.clone());
@@ -399,7 +399,7 @@ pub fn pending_approval_ids() -> Vec<String> {
 /// published. The real name is exchanged after the channel is authenticated.
 pub fn start_mdns_broadcaster(device_id: &str, port: u16) -> AppResult<ServiceDaemon> {
     let mdns = ServiceDaemon::new().map_err(|e| AppError::Network(e.to_string()))?;
-    let service_type = "_devicelink._tcp.local.";
+    let service_type = "_wasl._tcp.local.";
 
     // Opaque, stable-per-install label. Nothing identifying the human.
     let anon_id = &device_id[..device_id.len().min(12)];
@@ -741,7 +741,8 @@ where
     let platform = parsed["platform"].as_str().unwrap_or("Android").to_string();
     let public_key = parsed["public_key"].as_str()?.to_string();
     let signature = parsed["signature"].as_str()?.to_string();
-    let tcp_port = parsed["tcp_port"].as_u64().unwrap_or(50322) as u16;
+    // The phone's own inbound data port; it uses the same default as ours.
+    let tcp_port = parsed["tcp_port"].as_u64().unwrap_or(crate::DATA_PORT as u64) as u16;
     // Fingerprint of the phone's own listener, so we can pin it when sending.
     let data_fingerprint = parsed["data_fingerprint"]
         .as_str()
@@ -1437,7 +1438,7 @@ pub async fn send_file_to_android(
     };
 
     // The certificate is pinned by fingerprint, so the SNI name is a placeholder.
-    let server_name = match rustls::pki_types::ServerName::try_from("devicelink") {
+    let server_name = match rustls::pki_types::ServerName::try_from("wasl") {
         Ok(n) => n,
         Err(e) => {
             fail_transfer(&transfer_id, &file_name);

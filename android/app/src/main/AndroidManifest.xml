@@ -37,7 +37,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:windowSoftInputMode="adjustResize"
-        android:theme="@style/Theme.DeviceLink"
+        android:theme="@style/Theme.Wasl"
         android:usesCleartextTraffic="false">
 
         <activity

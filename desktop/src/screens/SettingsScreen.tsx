@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Monitor, Shield, FolderOpen, Globe, Moon, Sun, Info, Clipboard, Download } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
+import { getVersion } from '@tauri-apps/api/app';
 import { checkForUpdate, installUpdate, UpdateInfo } from '../lib/updater';
 
 interface Props { theme: 'light' | 'dark'; onThemeChange: (t: 'light' | 'dark') => void; }
@@ -75,6 +76,7 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
   const [clipboardAuto, setClipboardAuto] = useState(true);
   const [autoDiscover, setAutoDiscover] = usePref('autoDiscover', true);
   const [autoReconnect, setAutoReconnect] = usePref('autoReconnect', true);
+  const [appVersion, setAppVersion] = useState('');
 
   useEffect(() => {
     invoke<boolean>('get_clipboard_sync_enabled').then(setClipboardSync).catch(() => {});
@@ -83,6 +85,7 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
       .then(setSystemInfo)
       .catch(() => {});
     invoke<boolean>('get_autostart_enabled').then(setAutostart).catch(() => {});
+    getVersion().then(setAppVersion).catch(() => {});
     checkForUpdate().then(setUpdate).catch(() => {});
   }, []);
 
@@ -242,7 +245,7 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
 
       {/* About */}
       <Section title="حول التطبيق" icon={<Info size={16} />}>
-        <SettingRow label="الإصدار"><span className="text-secondary">0.2.0</span></SettingRow>
+        <SettingRow label="الإصدار"><span className="text-secondary">{appVersion || '—'}</span></SettingRow>
         <div className="divider" style={{ margin: 0 }} />
         <SettingRow label="الخصوصية">
           <button className="btn btn-ghost btn-sm">عرض</button>

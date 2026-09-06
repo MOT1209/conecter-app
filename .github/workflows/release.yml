@@ -185,12 +185,15 @@ jobs:
           cp "$(ls "$B"/msi/*.msi  | head -n1)" "dist/Wasl-${VERSION}_x64_en-US.msi"
           cp "$(ls "$B"/nsis/*.exe | head -n1)" "dist/Wasl-${VERSION}_x64-setup.exe"
 
-          # Updater bundle + its detached signature, and the manifest installed
-          # apps poll. The .sig is what proves the update is genuinely ours.
+          # The NSIS installer's detached minisign signature — this is what the
+          # updater verifies before applying an update.
           SIG_SRC="$(ls "$B"/nsis/*-setup.exe.sig | head -n1)"
-          cp "$(ls "$B"/nsis/*-setup.exe | head -n1)" "dist/Wasl-${VERSION}_x64-setup.nsis.zip" 2>/dev/null || true
           cp "$SIG_SRC" "dist/Wasl-${VERSION}_x64-setup.exe.sig"
 
+          # Manifest the installed apps poll. The updater endpoint is
+          # …/releases/latest/download/latest.json, and GitHub's "latest" never
+          # resolves to a pre-release — so a pre-release build is install-only
+          # and self-updates only once a stable build supersedes it.
           SIG="$(cat "$SIG_SRC")"
           NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           URL="https://github.com/MOT1209/wasl-releases/releases/download/v${VERSION}/Wasl-${VERSION}_x64-setup.exe"

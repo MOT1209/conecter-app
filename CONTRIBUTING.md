@@ -44,12 +44,12 @@ signed Android APK and Windows installers and publishes a GitHub Release. See
 
 ## Roadmap — before 1.0
 
-- [ ] Change the Android application id from `com.example.devicelink` to an owned
-      namespace (desktop already uses `com.wasl.app`), and with it rename the
-      Kotlin package plus the leftover `DeviceLink*` internal identifiers
-      (`DeviceLinkClient`, `DeviceLinkTheme`, the `_devicelink._tcp` mDNS service
-      type, the `devicelink*.db` / `devicelink_pairings` storage keys). These are
-      wire/storage identifiers, so desktop and Android must change together.
+- [x] Change the Android application id from `com.example.devicelink` to an owned
+      namespace (`com.alking.wasl`), and with it the Kotlin package, the
+      `DeviceLink*` internal identifiers (`WaslClient`, `WaslTheme`), the mDNS
+      service type (`_wasl._tcp`), and the `wasl*.db` / `wasl_pairings` /
+      `wasl_identity` storage keys. Changed on both apps together — an old
+      install will not pair with a new one.
 - [ ] Finish RTL support and bundle an Arabic font on Android (done on desktop).
 - [ ] Generate the design tokens from one source (`design/tokens.json`) so
       `desktop/src/tokens.css` and `android/.../theme/Color.kt` can't drift.
@@ -62,4 +62,4 @@ signed Android APK and Windows installers and publishes a GitHub Release. See
 
 `docs/UI-UX-Design-Spec.md` §2.1 still lists an outdated blue palette. The shipped
 brand color is teal — `#009E89` (light) / `#00BFA5` (dark); the source of truth is
-`desktop/src/tokens.css` and `android/app/src/main/java/com/example/devicelink/theme/Color.kt`.
+`desktop/src/tokens.css` and `android/app/src/main/java/com/alking/wasl/theme/Color.kt`.

@@ -14,8 +14,8 @@ use connection_manager::{DeviceIdentity, CONNECTION_MANAGER};
 use error::{lock, AppError, AppResult};
 use network::{SystemInfo, TransferHistoryItem};
 
-const CONTROL_PORT: u16 = 50321;
-const DATA_PORT: u16 = 50322;
+pub(crate) const CONTROL_PORT: u16 = 50321;
+pub(crate) const DATA_PORT: u16 = 50322;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ConnectedDevice {
@@ -305,6 +305,29 @@ fn set_autostart_enabled(app: tauri::AppHandle, enabled: bool) -> Result<(), App
     result.map_err(|e| AppError::Other(e.to_string()))
 }
 
+/// Turn autostart on once, the first time the app is ever launched. After that
+/// the user's choice in Settings is respected — a disable is not re-enabled on
+/// the next start. The marker lives next to the other per-install state.
+fn enable_autostart_on_first_run(app: &tauri::AppHandle) {
+    use tauri_plugin_autostart::ManagerExt;
+
+    let Some(mut marker) = dirs::data_local_dir() else { return };
+    marker.push("Wasl");
+    if std::fs::create_dir_all(&marker).is_err() {
+        return;
+    }
+    marker.push("autostart_initialised");
+    if marker.exists() {
+        return;
+    }
+
+    let manager = app.autolaunch();
+    if !manager.is_enabled().unwrap_or(false) {
+        let _ = manager.enable();
+    }
+    let _ = std::fs::write(&marker, "1");
+}
+
 /// Tray menu + icon. A transfer app has to stay reachable, so closing the
 /// window only hides it — quitting is an explicit choice from this menu.
 fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
@@ -371,6 +394,7 @@ pub fn run() {
             // Mirror the desktop clipboard to connected phones when auto-sync is on.
             network::spawn_clipboard_watcher(app.handle().clone());
             build_tray(app.handle())?;
+            enable_autostart_on_first_run(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {

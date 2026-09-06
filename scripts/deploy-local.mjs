@@ -12,7 +12,7 @@
  */
 
 import { execSync, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -32,7 +32,10 @@ function newestFile(dir, ext) {
   const hits = readdirSync(dir, { withFileTypes: true })
     .filter(e => e.isFile() && e.name.toLowerCase().endsWith(ext))
     .map(e => join(dir, e.name));
-  return hits.length ? hits.sort()[hits.length - 1] : null;
+  // Newest by modification time — a lexical sort would pick "0.10" over "0.9".
+  return hits.length
+    ? hits.reduce((a, b) => (statSync(a).mtimeMs >= statSync(b).mtimeMs ? a : b))
+    : null;
 }
 
 if (doDesktop) {

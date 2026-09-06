@@ -142,8 +142,8 @@ Scan QR  →  mDNS discovery  →  TLS handshake + fingerprint pin  →  control
 
 ```
 android/    Kotlin + Jetpack Compose
-  app/src/main/java/com/example/devicelink/
-    network/   DeviceLinkClient · TcpReceiver · SecureChannel
+  app/src/main/java/com/alking/wasl/
+    network/   WaslClient · TcpReceiver · SecureChannel
     theme/     Color · Theme · Type
     ui/        splash · onboarding · home · discovery · pairing · transfer · history · settings
 

@@ -18,10 +18,10 @@ val keystoreProperties = Properties().apply {
 val hasSigningConfig = keystoreProperties.containsKey("storeFile")
 
 android {
-    namespace = "com.example.devicelink"
+    namespace = "com.alking.wasl"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.example.devicelink"
+        applicationId = "com.alking.wasl"
         minSdk = 24
         targetSdk = 36
         // CI passes -PversionName / -PversionCode from the release tag so the
