@@ -231,10 +231,13 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     fun dismissPairingPrompt() { _pairingRequired.value = null }
 
     fun sendFileToPC(filePath: String, targetDeviceId: String, ip: String, port: Int) {
-        val file = File(filePath)
-        if (file.exists() && file.isFile) {
-            linkClient.requestSendFile(file, ip, port, targetDeviceId)
-            refreshHistory()
+        // Hashing and the SQLite write both block; keep them off the main thread.
+        viewModelScope.launch(Dispatchers.IO) {
+            val file = File(filePath)
+            if (file.exists() && file.isFile) {
+                linkClient.requestSendFile(file, ip, port, targetDeviceId)
+                refreshHistory()
+            }
         }
     }
 
@@ -290,12 +293,12 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     fun restartDiscovery()  { discoveryManager.restartDiscovery() }
 
     fun refreshHistory() {
-        viewModelScope.launch { _history.value = dbHelper.getTransferHistory() }
+        viewModelScope.launch(Dispatchers.IO) { _history.value = dbHelper.getTransferHistory() }
     }
 
     /** Actually delete the transfer log — the old wiring only re-read it. */
     fun clearHistory() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             dbHelper.clearTransfers()
             _history.value = dbHelper.getTransferHistory()
         }

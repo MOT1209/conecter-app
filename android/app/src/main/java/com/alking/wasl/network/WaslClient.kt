@@ -484,61 +484,71 @@ class WaslClient(
         }
     }
 
-    fun requestSendFile(file: File, ip: String, port: Int, targetDeviceId: String) {
-        val transferId = UUID.randomUUID().toString()
-        val totalSize = file.length()
-        val checksum = calculateSHA256(file)
+    /**
+     * Ask the desktop to accept [file].
+     *
+     * Hashing a multi-gigabyte file and the SQLite write both block, so the
+     * whole body runs on [Dispatchers.IO]; callers only need to be in a
+     * coroutine. Previously the SHA-256 loop ran on the caller's thread, which
+     * is the main thread when the user taps "send".
+     */
+    suspend fun requestSendFile(file: File, ip: String, port: Int, targetDeviceId: String) {
+        withContext(Dispatchers.IO) {
+            val transferId = UUID.randomUUID().toString()
+            val totalSize = file.length()
+            val checksum = calculateSHA256(file)
 
-        dbHelper.insertOrUpdateTransfer(
-            transferId, targetDeviceId, "OUTGOING", file.name,
-            file.absolutePath, totalSize, checksum, "CONNECTING", 0.0, 0
-        )
+            dbHelper.insertOrUpdateTransfer(
+                transferId, targetDeviceId, "OUTGOING", file.name,
+                file.absolutePath, totalSize, checksum, "CONNECTING", 0.0, 0
+            )
 
-        _currentTransfer.value = TransferState(
-            id = transferId,
-            fileName = file.name,
-            fileSize = totalSize,
-            bytesTransferred = 0,
-            progress = 0.0,
-            speedMbps = 0.0,
-            status = "CONNECTING"
-        )
+            _currentTransfer.value = TransferState(
+                id = transferId,
+                fileName = file.name,
+                fileSize = totalSize,
+                bytesTransferred = 0,
+                progress = 0.0,
+                speedMbps = 0.0,
+                status = "CONNECTING"
+            )
 
-        val requestJson = buildJsonObject {
-            put("type", "TRANSFER_REQUEST")
-            put("session_token", sessionToken ?: "")
-            put("timestamp", System.currentTimeMillis())
-            putJsonObject("payload") {
-                put("transfer_id", transferId)
-                put("sender_device_id", getDeviceId())
-                put("total_files", 1)
-                put("total_size_bytes", totalSize)
-                putJsonArray("files") {
-                    add(buildJsonObject {
-                        put("file_id", transferId)
-                        put("file_name", file.name)
-                        put("file_size", totalSize)
-                        put("checksum_sha256", checksum)
-                        put("is_directory", false)
-                    })
+            val requestJson = buildJsonObject {
+                put("type", "TRANSFER_REQUEST")
+                put("session_token", sessionToken ?: "")
+                put("timestamp", System.currentTimeMillis())
+                putJsonObject("payload") {
+                    put("transfer_id", transferId)
+                    put("sender_device_id", getDeviceId())
+                    put("total_files", 1)
+                    put("total_size_bytes", totalSize)
+                    putJsonArray("files") {
+                        add(buildJsonObject {
+                            put("file_id", transferId)
+                            put("file_name", file.name)
+                            put("file_size", totalSize)
+                            put("checksum_sha256", checksum)
+                            put("is_directory", false)
+                        })
+                    }
                 }
             }
-        }
-        val requestMessage = requestJson.toString()
-        pendingTransferNames[transferId] = file.name
+            val requestMessage = requestJson.toString()
+            pendingTransferNames[transferId] = file.name
 
-        coroutineScope.launch {
-            wsSession?.let { session ->
-                try {
-                    session.send(Frame.Text(requestMessage))
-                    Log.d(tag, "Sent transfer request over WebSocket")
-                } catch (e: Exception) {
-                    Log.e(tag, "Failed to send request", e)
+            coroutineScope.launch {
+                wsSession?.let { session ->
+                    try {
+                        session.send(Frame.Text(requestMessage))
+                        Log.d(tag, "Sent transfer request over WebSocket")
+                    } catch (e: Exception) {
+                        Log.e(tag, "Failed to send request", e)
+                        _currentTransfer.value = _currentTransfer.value?.copy(status = "FAILED")
+                    }
+                } ?: run {
+                    Log.e(tag, "WebSocket is not connected")
                     _currentTransfer.value = _currentTransfer.value?.copy(status = "FAILED")
                 }
-            } ?: run {
-                Log.e(tag, "WebSocket is not connected")
-                _currentTransfer.value = _currentTransfer.value?.copy(status = "FAILED")
             }
         }
     }
