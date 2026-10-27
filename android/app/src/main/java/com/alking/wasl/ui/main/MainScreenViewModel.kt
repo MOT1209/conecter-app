@@ -1,9 +1,12 @@
 package com.alking.wasl.ui.main
 
 import android.app.Application
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.alking.wasl.TransferForegroundService
@@ -155,6 +158,21 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
+        // Apply clipboard text and links pushed by the paired desktop. Both
+        // StateFlows start empty, so the first emission is ignored.
+        viewModelScope.launch {
+            linkClient.lastReceivedClipboard.collect { text ->
+                if (text.isBlank() || !settings.clipboardSync.value) return@collect
+                val clipboard = getApplication<Application>()
+                    .getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(ClipData.newPlainText("Wasl", text))
+            }
+        }
+
+        viewModelScope.launch {
+            linkClient.lastReceivedLink.collect { url -> openSharedLink(url) }
+        }
+
         // Hold a foreground service while any transfer is in flight so the OS
         // does not kill the process (and the transfer) when backgrounded.
         val app = getApplication<Application>()
@@ -285,6 +303,23 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         }
         linkClient.sendLinkShare(trimmed)
         _message.value = "تمت مشاركة الرابط"
+    }
+
+    /**
+     * Open a link the desktop shared. Only http(s) is accepted — the same
+     * restriction the desktop applies to links coming from this phone.
+     */
+    private fun openSharedLink(url: String) {
+        if (url.isBlank()) return
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            getApplication<Application>().startActivity(intent)
+        } catch (e: Exception) {
+            Log.w("MainScreenViewModel", "No activity can open $url", e)
+            _message.value = "تعذّر فتح الرابط المشترك"
+        }
     }
 
     fun pauseTransfer()     { linkClient.pauseTransfer();    refreshHistory() }
