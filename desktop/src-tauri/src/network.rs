@@ -36,6 +36,14 @@ const PROGRESS_FLUSH_INTERVAL: Duration = Duration::from_millis(500);
 const PROGRESS_FLUSH_DELTA: f64 = 0.10;
 /// Largest chunk we will ever buffer from the wire.
 const MAX_CHUNK_BYTES: usize = 4 * 1024 * 1024;
+/// Largest file we are willing to accept, independent of what the sender claims.
+const MAX_TRANSFER_BYTES: u64 = 20 * 1024 * 1024 * 1024;
+/// A data-channel connection must complete TLS and send its preamble within this.
+const DATA_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often the frame reader wakes up to re-check PAUSE/CANCEL while idle.
+const DATA_IDLE_POLL: Duration = Duration::from_millis(200);
+/// Cap on simultaneous data-channel connections (slowloris containment).
+const MAX_DATA_CONNECTIONS: usize = 16;
 
 // ─── Public Data Types ────────────────────────────────────────────────────────
 
@@ -130,6 +138,11 @@ pub struct DeviceEvent {
 lazy_static::lazy_static! {
     static ref ACTIVE_TRANSFER_STATUS: Arc<Mutex<HashMap<String, String>>> =
         Arc::new(Mutex::new(HashMap::new()));
+
+    /// Bounds how many data-channel connections may be in flight at once, so a
+    /// flood of half-open sockets cannot exhaust tasks/sockets.
+    static ref DATA_CONN_LIMIT: tokio::sync::Semaphore =
+        tokio::sync::Semaphore::new(MAX_DATA_CONNECTIONS);
 
     static ref DB_PATH: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
@@ -838,6 +851,34 @@ async fn handle_transfer_request(
     let file_name = file["file_name"].as_str().unwrap_or("unknown").to_string();
     let file_size = file["file_size"].as_u64().unwrap_or(0);
     let checksum = file["checksum_sha256"].as_str().unwrap_or("").to_string();
+
+    // A declared size of 0 would disable the receiver's "did not exceed the
+    // declared size" guard, and an absurd size is a disk-fill attempt. Reject
+    // both before the user is ever prompted.
+    if file_size == 0 || file_size > MAX_TRANSFER_BYTES {
+        let reason = if file_size == 0 { "empty_file" } else { "file_too_large" };
+        eprintln!("[WS] rejected transfer '{transfer_id}': {reason} ({file_size} bytes)");
+        log_transfer(&transfer_id, &file_name, file_size, "INCOMING", "REJECTED", 0.0);
+        if file_size > MAX_TRANSFER_BYTES {
+            emit(
+                "security-alert",
+                json!({ "message": "طلب نقل يتجاوز الحد الأقصى المسموح — تم الرفض" }),
+            );
+        }
+        let response = json!({
+            "type": "TRANSFER_RESPONSE",
+            "timestamp": chrono::Utc::now().timestamp_millis(),
+            "payload": {
+                "transfer_id": transfer_id,
+                "accepted": false,
+                "error": reason,
+                "bytes_received": 0
+            }
+        });
+        let _ = outbox.send(Message::Text(response.to_string()));
+        return;
+    }
+
     let device_name = CONNECTION_MANAGER
         .device_name(device_id)
         .unwrap_or_else(|| device_id.to_string());
@@ -1041,22 +1082,80 @@ pub async fn run_tcp_receiver_server(port: u16, acceptor: TlsAcceptor) {
     println!("[TCP] Data channel (TLS) on {addr}");
 
     while let Ok((socket, peer)) = listener.accept().await {
+        // Refuse rather than queue when saturated: a backlog of half-open
+        // sockets is exactly what a slowloris wants.
+        let Ok(permit) = DATA_CONN_LIMIT.try_acquire() else {
+            eprintln!("[TCP] too many data connections — dropping {peer}");
+            continue;
+        };
         let acceptor = acceptor.clone();
         tokio::spawn(async move {
-            match acceptor.accept(socket).await {
-                Ok(tls) => handle_tcp_transfer(tls).await,
-                Err(e) => eprintln!("[TCP] TLS handshake failed from {peer}: {e}"),
+            let _permit = permit;
+            match tokio::time::timeout(DATA_HANDSHAKE_TIMEOUT, acceptor.accept(socket)).await {
+                Ok(Ok(tls)) => handle_tcp_transfer(tls).await,
+                Ok(Err(e)) => eprintln!("[TCP] TLS handshake failed from {peer}: {e}"),
+                Err(_) => eprintln!("[TCP] TLS handshake timed out from {peer}"),
             }
         });
     }
 }
 
+/// Outcome of a cancel-aware exact read.
+#[derive(Debug, PartialEq, Eq)]
+enum FillOutcome {
+    Complete,
+    Eof,
+    Cancelled,
+}
+
+/// Fill the 8-byte frame header, tolerating idle gaps of up to `idle`.
+///
+/// Unlike `timeout(idle, read_exact(..))`, this never cancels an in-flight
+/// read: `AsyncReadExt::read` is cancel-safe, so bytes that arrive just before
+/// a timeout stay in `buf` and the next tick resumes where it stopped. The
+/// previous implementation dropped partial headers, which desynchronised the
+/// frame stream and made transfers fail at random on slow Wi-Fi.
+async fn fill_frame_header<R, F>(
+    reader: &mut R,
+    buf: &mut [u8; 8],
+    idle: Duration,
+    mut cancelled: F,
+) -> std::io::Result<FillOutcome>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    F: FnMut() -> bool,
+{
+    let mut filled = 0usize;
+    while filled < buf.len() {
+        match tokio::time::timeout(idle, reader.read(&mut buf[filled..])).await {
+            Ok(Ok(0)) => return Ok(FillOutcome::Eof),
+            Ok(Ok(n)) => filled += n,
+            Ok(Err(e)) => return Err(e),
+            Err(_) => {
+                if cancelled() {
+                    return Ok(FillOutcome::Cancelled);
+                }
+            }
+        }
+    }
+    Ok(FillOutcome::Complete)
+}
+
 async fn handle_tcp_transfer(mut socket: TlsServerStream) {
     // ── Step 1: transfer_id (36 bytes) + session token (36 bytes) ─────────────
+    // Cancelling `read_exact` here is safe: a timeout drops the whole
+    // connection, so there is no next frame that could be desynchronised.
     let mut preamble = [0u8; 72];
-    if socket.read_exact(&mut preamble).await.is_err() {
-        eprintln!("[TCP] could not read preamble");
-        return;
+    match tokio::time::timeout(DATA_HANDSHAKE_TIMEOUT, socket.read_exact(&mut preamble)).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(_)) => {
+            eprintln!("[TCP] could not read preamble");
+            return;
+        }
+        Err(_) => {
+            eprintln!("[TCP] preamble timed out");
+            return;
+        }
     }
     let (Ok(transfer_id), Ok(token)) = (
         std::str::from_utf8(&preamble[..36]),
@@ -1152,11 +1251,29 @@ async fn handle_tcp_transfer(mut socket: TlsServerStream) {
             }
         }
 
-        match tokio::time::timeout(Duration::from_millis(200), socket.read_exact(&mut header)).await
-        {
-            Ok(Ok(_)) => {}
-            Ok(Err(_)) => break, // stream closed
-            Err(_) => continue,  // timeout — re-check control status
+        // Cancel-aware header read: a timeout only re-checks the control map,
+        // it never discards bytes that already arrived.
+        let cancelled = || {
+            lock(&ACTIVE_TRANSFER_STATUS)
+                .get(&transfer_id)
+                .map(|s| s == "CANCEL")
+                .unwrap_or(false)
+        };
+        match fill_frame_header(&mut socket, &mut header, DATA_IDLE_POLL, cancelled).await {
+            Ok(FillOutcome::Complete) => {}
+            Ok(FillOutcome::Eof) => break, // stream closed
+            Ok(FillOutcome::Cancelled) => {
+                let _ = std::fs::remove_file(&file_path);
+                update_transfer_status(&transfer_id, "CANCELLED", 0.0);
+                lock(&ACTIVE_TRANSFER_STATUS).remove(&transfer_id);
+                emit("transfer-cancelled", json!({ "transfer_id": transfer_id }));
+                println!("[TCP] transfer {transfer_id} cancelled");
+                return;
+            }
+            Err(e) => {
+                eprintln!("[TCP] read error while waiting for a frame: {e}");
+                break;
+            }
         }
 
         let chunk_index = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
@@ -1199,10 +1316,18 @@ async fn handle_tcp_transfer(mut socket: TlsServerStream) {
         }
         whole_file.update(data_buf);
 
-        total_received += data_len as u64;
+        // `file_size` is guaranteed non-zero: zero-byte offers are rejected in
+        // handle_transfer_request, so the declared-size cap always applies.
+        let Some(new_total) = total_received.checked_add(data_len as u64) else {
+            eprintln!("[TCP] {transfer_id}: byte counter overflow — aborting");
+            let _ = std::fs::remove_file(&file_path);
+            fail_transfer(&transfer_id, &safe_name);
+            return;
+        };
+        total_received = new_total;
 
         // A sender must not exceed the size it declared in the request.
-        if file_size > 0 && total_received > file_size {
+        if total_received > file_size {
             eprintln!("[TCP] {transfer_id}: received {total_received} > declared {file_size} — aborting");
             let _ = std::fs::remove_file(&file_path);
             fail_transfer(&transfer_id, &safe_name);
@@ -1741,4 +1866,62 @@ fn normalise_path(path: &std::path::Path) -> std::path::PathBuf {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    #[tokio::test]
+    async fn fill_frame_header_survives_partial_reads() {
+        let (mut client, mut server) = tokio::io::duplex(64);
+
+        let writer = tokio::spawn(async move {
+            client.write_all(&[0, 0, 0]).await.unwrap();
+            client.flush().await.unwrap();
+            // Longer than DATA_IDLE_POLL. The old `timeout(read_exact)` lost
+            // these three bytes here and desynchronised the stream.
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            client.write_all(&[0, 1, 2, 3, 4]).await.unwrap();
+            client.flush().await.unwrap();
+        });
+
+        let mut header = [0u8; 8];
+        let outcome = fill_frame_header(&mut server, &mut header, DATA_IDLE_POLL, || false)
+            .await
+            .expect("read should not fail");
+
+        assert_eq!(outcome, FillOutcome::Complete);
+        assert_eq!(header, [0, 0, 0, 0, 1, 2, 3, 4]);
+        writer.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn fill_frame_header_reports_cancellation() {
+        let (mut client, mut server) = tokio::io::duplex(64);
+        client.write_all(&[1, 2, 3]).await.unwrap();
+        client.flush().await.unwrap();
+
+        let mut header = [0u8; 8];
+        let outcome = fill_frame_header(&mut server, &mut header, DATA_IDLE_POLL, || true)
+            .await
+            .expect("read should not fail");
+
+        assert_eq!(outcome, FillOutcome::Cancelled);
+        assert_eq!(header[..3], [1, 2, 3]);
+    }
+
+    #[tokio::test]
+    async fn fill_frame_header_reports_eof() {
+        let (client, mut server) = tokio::io::duplex(64);
+        drop(client);
+
+        let mut header = [0u8; 8];
+        let outcome = fill_frame_header(&mut server, &mut header, DATA_IDLE_POLL, || false)
+            .await
+            .expect("read should not fail");
+
+        assert_eq!(outcome, FillOutcome::Eof);
+    }
 }
