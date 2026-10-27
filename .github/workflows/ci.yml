@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Desktop frontend (types + build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run build
+
+  rust:
+    name: Rust (check + tests)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+
+      # `generate_context!` embeds ../dist at compile time, so the frontend
+      # must be built before any cargo command.
+      - name: Build frontend for the Tauri context
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run build
+
+      - name: cargo check (all targets)
+        working-directory: desktop/src-tauri
+        run: cargo check --all-targets
+
+      - name: cargo test
+        working-directory: desktop/src-tauri
+        run: cargo test
+
+  android:
+    name: Android (unit tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # gradle.properties pins a local Windows JDK path; the runner uses its own.
+      - name: Drop machine-specific org.gradle.java.home
+        run: sed -i '/org\.gradle\.java\.home/d' android/gradle.properties
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install SDK platform and build-tools 36
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest --no-daemon --stacktrace
