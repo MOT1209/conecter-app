@@ -255,6 +255,23 @@ fn set_clipboard_auto_sync(auto: bool) {
     CLIPBOARD_MANAGER.set_auto_sync(auto);
 }
 
+/// Send the given text to every connected phone right away — the manual
+/// counterpart to the auto-sync watcher.
+#[tauri::command]
+fn send_clipboard_to_phones(text: String) -> Result<(), String> {
+    if !CLIPBOARD_MANAGER.is_enabled() {
+        return Err("مزامنة الحافظة معطّلة".to_string());
+    }
+    if text.trim().is_empty() {
+        return Err("لا يوجد نص لمشاركته".to_string());
+    }
+    if CLIPBOARD_MANAGER.validate_content(&text).is_err() {
+        return Err("نوع المحتوى غير مدعوم".to_string());
+    }
+    network::broadcast_clipboard(&text);
+    Ok(())
+}
+
 // ─── Device Management Commands ──────────────────────────────────────────────
 
 #[tauri::command]
@@ -421,6 +438,7 @@ pub fn run() {
             set_clipboard_sync_enabled,
             get_clipboard_auto_sync,
             set_clipboard_auto_sync,
+            send_clipboard_to_phones,
             get_all_devices,
             trust_device,
             untrust_device,

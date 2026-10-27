@@ -110,18 +110,41 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh, onControl
     return () => { cancelled = true; clearInterval(timer); };
   }, [systemInfo]);
 
-  // Handle clipboard paste
+  // The card used to own a local flag, so it showed "مفعّل" while the real
+  // Rust setting was untouched and nothing ever synced. Read and write the
+  // actual setting instead.
+  useEffect(() => {
+    invoke<boolean>('get_clipboard_sync_enabled')
+      .then(setClipboardSyncEnabled)
+      .catch(() => {});
+  }, []);
+
+  const toggleClipboardSync = useCallback(async () => {
+    const next = !clipboardSyncEnabled;
+    setClipboardSyncEnabled(next); // optimistic — the toggle must feel instant
+    try {
+      await invoke('set_clipboard_sync_enabled', { enabled: next });
+    } catch {
+      setClipboardSyncEnabled(!next);
+      toast('تعذّر تغيير إعداد مزامنة الحافظة', 'error');
+    }
+  }, [clipboardSyncEnabled, toast]);
+
+  // Pasting into the window is the manual "send this now" path. The auto-sync
+  // watcher only sees the system clipboard, so this makes the preview real and
+  // also works when auto-sync is off.
   useEffect(() => {
     const handlePaste = (e: ClipboardEvent) => {
       if (!clipboardSyncEnabled) return;
       const text = e.clipboardData?.getData('text');
-      if (text && connectedDevices.length > 0) {
-        setClipboardContent(text);
-      }
+      if (!text || connectedDevices.length === 0) return;
+      setClipboardContent(text);
+      invoke('send_clipboard_to_phones', { text })
+        .catch(() => toast('تعذّر إرسال الحافظة إلى الهاتف', 'error'));
     };
     document.addEventListener('paste', handlePaste);
     return () => document.removeEventListener('paste', handlePaste);
-  }, [clipboardSyncEnabled, connectedDevices]);
+  }, [clipboardSyncEnabled, connectedDevices.length, toast]);
 
   // Resolve real filesystem paths into selectable files (shared by the picker
   // and the native drag-and-drop handler).
@@ -302,7 +325,7 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh, onControl
                 aria-checked={clipboardSyncEnabled}
                 aria-label="مزامنة الحافظة"
                 className={`toggle ${clipboardSyncEnabled ? 'toggle--on' : ''}`}
-                onClick={() => setClipboardSyncEnabled(!clipboardSyncEnabled)}
+                onClick={toggleClipboardSync}
               >
                 <span className="toggle__thumb" />
               </button>

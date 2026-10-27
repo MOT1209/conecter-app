@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_opener::OpenerExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -662,6 +663,15 @@ async fn handle_control_connection(tls: TlsServerStream, peer_ip: String) {
                     continue;
                 }
                 println!("[WS] link shared from {device_id}: {url}");
+                // Open it here rather than in the frontend: the scheme is already
+                // restricted to http(s), and the frontend only showed a toast, so
+                // "share link" from the phone did nothing on the PC.
+                let app = lock(&APP_HANDLE).clone();
+                if let Some(handle) = app {
+                    if let Err(e) = handle.opener().open_url(url.clone(), None::<&str>) {
+                        eprintln!("[WS] could not open shared link: {e}");
+                    }
+                }
                 emit("link-shared", json!({ "url": url, "device_id": device_id }));
                 let ack = json!({ "type": "LINK_SHARE_ACK", "status": "ok", "url": url });
                 let _ = outbox.send(Message::Text(ack.to_string()));
@@ -1040,6 +1050,21 @@ fn handle_clipboard_sync(
     }
 }
 
+/// Push clipboard text to every connected phone. Also remembers it as the last
+/// clipboard value so the polling watcher does not echo it a second time.
+pub fn broadcast_clipboard(text: &str) {
+    *lock(&LAST_CLIPBOARD) = text.to_string();
+    let msg = json!({
+        "type": "CLIPBOARD_SYNC",
+        "timestamp": chrono::Utc::now().timestamp_millis(),
+        "payload": { "content": text, "content_type": "text" }
+    })
+    .to_string();
+    for device in lock(&CONNECTED_ANDROIDS).iter() {
+        let _ = device.outbox.send(Message::Text(msg.clone()));
+    }
+}
+
 /// Watch the desktop's own clipboard and push changes to every connected phone
 /// while auto-sync is on. There is no OS change event, so poll gently.
 pub fn spawn_clipboard_watcher(handle: AppHandle) {
@@ -1056,18 +1081,7 @@ pub fn spawn_clipboard_watcher(handle: AppHandle) {
             if *lock(&LAST_CLIPBOARD) == text {
                 continue;
             }
-            *lock(&LAST_CLIPBOARD) = text.clone();
-
-            let msg = json!({
-                "type": "CLIPBOARD_SYNC",
-                "timestamp": chrono::Utc::now().timestamp_millis(),
-                "payload": { "content": text, "content_type": "text" }
-            })
-            .to_string();
-
-            for device in lock(&CONNECTED_ANDROIDS).iter() {
-                let _ = device.outbox.send(Message::Text(msg.clone()));
-            }
+            broadcast_clipboard(&text);
         }
     });
 }

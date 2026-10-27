@@ -88,8 +88,14 @@ missing, wrong, or expired token closes the connection.
 | `TRANSFER_RESPONSE`| both      | `{ transfer_id, accepted }`            |
 | `TRANSFER_CONTROL` | both      | `PAUSE` / `RESUME` / `CANCEL`          |
 | `HEARTBEAT`        | phone     | liveness; answered by `HEARTBEAT_ACK`  |
-| `CLIPBOARD_SYNC`   | both      | clipboard content                      |
+| `CLIPBOARD_SYNC`   | both      | clipboard text                         |
 | `LINK_SHARE`       | both      | a URL to open on the other device      |
+
+`CLIPBOARD_SYNC` is applied only when the receiver has clipboard sync enabled.
+The desktop also mirrors its own clipboard to connected phones (1.5 s poll) while
+both "sync" and "auto-sync" are on. `LINK_SHARE` currently flows phone → desktop
+only — the desktop has no share-link UI yet. The receiver opens `http(s)` URLs and
+ignores every other scheme.
 
 ## 3. Consent
 
