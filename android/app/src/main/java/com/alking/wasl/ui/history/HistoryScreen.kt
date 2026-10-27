@@ -90,7 +90,9 @@ fun HistoryScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(filtered.reversed()) { rec ->
+                    // getTransferHistory() is already newest-first; reversing
+                    // here used to show the oldest transfer at the top.
+                    items(sortedTransfers(filtered)) { rec ->
                         HistoryRowItem(rec)
                     }
                 }
