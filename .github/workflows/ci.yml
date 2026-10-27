@@ -83,12 +83,17 @@ jobs:
       - name: Drop machine-specific org.gradle.java.home
         run: sed -i '/org\.gradle\.java\.home/d' android/gradle.properties
 
-      - uses: android-actions/setup-android@v3
-
+      # The runner image ships the Android SDK, but setup-android@v3 fails on
+      # it (it tries to install the removed `tools` package), so call
+      # sdkmanager directly.
       - name: Install SDK platform and build-tools 36
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -n1)"
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
 
       - uses: gradle/actions/setup-gradle@v4
 
