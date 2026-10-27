@@ -1378,6 +1378,18 @@ async fn handle_tcp_transfer(mut socket: TlsServerStream) {
 
     let _ = file.flush().await;
 
+    // A stream that ends before the declared size is truncated, not complete.
+    // Without this, a sender that closes early is only caught by the whole-file
+    // hash — and that check is skipped when no checksum was supplied.
+    if total_received != file_size {
+        eprintln!(
+            "[TCP] {transfer_id}: stream ended at {total_received}/{file_size} bytes — discarding"
+        );
+        let _ = std::fs::remove_file(&file_path);
+        fail_transfer(&transfer_id, &safe_name);
+        return;
+    }
+
     // Verify the whole file against the hash the sender committed to up front.
     if !meta.checksum.is_empty() {
         let actual = hex::encode(whole_file.finish().as_ref());
