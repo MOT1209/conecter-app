@@ -36,6 +36,9 @@ QR code, the other opens it. No install, no account.
 - **On the home screen.** The site installs like an app. On Android it then
   appears in the share menu of the gallery and other apps; iPhone does not let
   web apps do that.
+- **In the Wasl apps.** The Android and Windows apps open this site from their
+  "over the internet" button. A change here reaches them without a new release;
+  what the page asks of the Android app is in `src/lib/native.ts`.
 
 ## Limits
 
@@ -44,7 +47,6 @@ QR code, the other opens it. No install, no account.
   the (still encrypted) traffic; set it in `ICE_SERVERS`.
 - Saving a received file copies it, so for a moment it takes twice its size. In
   private windows without storage, files have to fit in memory (up to 1 GB).
-- It does not yet talk to the Wasl Android and Windows apps.
 
 ## Run
 
