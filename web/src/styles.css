@@ -124,6 +124,7 @@ h2 { font-size: 20px; font-weight: 700; line-height: 1.5; }
 .hint { margin-top: 8px; font-size: 14px; color: var(--muted); }
 .hint.error { color: var(--error); }
 .request { width: 100%; display: grid; gap: 12px; padding: 16px; border: 2px solid var(--primary); border-radius: 12px; }
+.status + .request { margin-bottom: 20px; }
 
 /* ── Other sources ── */
 .sources { display: flex; flex-wrap: wrap; gap: 8px; }
