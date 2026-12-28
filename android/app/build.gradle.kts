@@ -26,8 +26,8 @@ android {
         targetSdk = 36
         // CI passes -PversionName / -PversionCode from the release tag so the
         // installed app version matches the artifact name.
-        versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 2
-        versionName = (project.findProperty("versionName") as String?) ?: "0.2.0"
+        versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 3
+        versionName = (project.findProperty("versionName") as String?) ?: "0.3.0"
     }
 
     signingConfigs {
