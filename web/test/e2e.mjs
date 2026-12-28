@@ -16,11 +16,21 @@ const server = spawn(process.execPath, ['server/main.ts'], { env: { ...process.e
 server.stderr.pipe(process.stderr);
 await once(server.stdout, 'data');
 
-const browser = await chromium.launch();
+// Without a UTF-8 locale Chromium on Linux drops Arabic file names.
+const browser = await chromium.launch({ env: { ...process.env, LC_ALL: 'C.UTF-8' } });
 const sha = data => createHash('sha256').update(data).digest('hex');
 const errors = [];
 async function phone(name, options = {}) {
   const context = await browser.newContext({ ...devices[name], ...options });
+  // Headless Chromium has no share sheet; phones do.
+  await context.addInitScript(() => {
+    window.shared = [];
+    navigator.canShare = () => true;
+    navigator.share = async data => {
+      window.shared.push(data.files?.map(f => f.name));
+      if (window.shareFails) throw new DOMException('blocked', 'NotAllowedError');
+    };
+  });
   const page = await context.newPage();
   page.on('pageerror', e => errors.push(`${name}: ${e}`));
   page.on('console', m => { if (m.type() === 'error') errors.push(`${name}: ${m.text()}`); });
@@ -54,14 +64,28 @@ try {
   await shot(b, '4-received');
   await shot(a, '5-sent');
 
+  // iPhone: saving opens the share sheet, and downloads if that is refused.
+  const saveTrip = rows(b, 'done').filter({ hasText: 'رحلة' }).getByRole('button', { name: 'حفظ' });
+  await saveTrip.click();
+  await b.waitForFunction(() => window.shared.length === 1);
+  await b.evaluate(() => { window.shareFails = true; });
   const saved = b.waitForEvent('download');
-  await rows(b, 'done').filter({ hasText: 'رحلة' }).getByRole('button', { name: 'حفظ' }).click();
+  await saveTrip.click();
   assert.equal(sha(await readFile(await (await saved).path())), sha(video), 'content differs');
   console.log('ok - phone to phone, 40 MB intact');
 
   await b.locator('input[type=file]').setInputFiles({ name: 'رد.txt', mimeType: 'text/plain', buffer: Buffer.from('شكرًا') });
   await rows(a, 'offered').getByRole('button', { name: 'قبول' }).click();
   await rows(a, 'done').filter({ hasText: 'رد' }).waitFor();
+  // Android: saving downloads at once; sharing is a separate button.
+  const reply = a.waitForEvent('download');
+  await rows(a, 'done').filter({ hasText: 'رد' }).getByRole('button', { name: 'حفظ' }).click();
+  assert.equal((await readFile(await (await reply).path())).toString(), 'شكرًا');
+  assert.equal((await reply).suggestedFilename(), 'رد.txt');
+  assert.deepEqual(await a.evaluate(() => window.shared), []);
+  await shot(a, '6-saved');
+  await a.getByRole('button', { name: 'مشاركة رد.txt' }).click();
+  assert.deepEqual(await a.evaluate(() => window.shared), [['رد.txt']]);
   console.log('ok - the other direction');
 
   const c = await phone('Pixel 7');
