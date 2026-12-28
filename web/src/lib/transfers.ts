@@ -92,7 +92,7 @@ export class Transfers {
       const id = this.nextId++;
       const base = { key: `out:${id}`, id, direction: 'out', bytes: 0, speed: 0, status: 'offered' } as const;
       const file = typeof item === 'string' && item.length > MAX_TEXT
-        ? new File([item], 'نص.txt', { type: 'text/plain' }) : item;
+        ? new File([item], 'text.txt', { type: 'text/plain' }) : item;
       const t: Outgoing = typeof file === 'string'
         ? { ...base, name: '', size: 0, type: '', text: file }
         : { ...base, name: file.name, size: file.size, type: file.type, file };

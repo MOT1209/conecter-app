@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, Copy, Download, File as FileIcon, FileAudio, FileImage, FileVideo, MessageSquareText, Plus, Send, Share2, Smartphone, X } from 'lucide-react';
 import QRCode from 'qrcode';
-import { isSecret, newSecret } from './lib/room.ts';
+import { formatSecret, newSecret, parseSecret } from './lib/room.ts';
+import { lang, switchLang, tr } from './lib/i18n.ts';
+import { shrink } from './lib/shrink.ts';
+import { Sources } from './Sources.tsx';
 import { isFinished, type Transfer } from './lib/transfers.ts';
 import { cannotDownload, canShare, save, share } from './lib/save.ts';
 import { useInstall } from './lib/install.ts';
@@ -11,10 +14,7 @@ import { useSession, useWakeLock } from './useSession.ts';
 
 type Item = File | string;
 
-const secretFromUrl = () => {
-  const hash = location.hash.slice(1);
-  return isSecret(hash) ? hash : null;
-};
+const secretFromUrl = () => parseSecret(location.hash.slice(1));
 
 export function App() {
   const [secret, setSecret] = useState(secretFromUrl);
@@ -39,8 +39,9 @@ export function App() {
     return () => removeEventListener('beforeunload', warn);
   }, [busy]);
 
-  const start = (items: Item[]) => {
-    add(items);
+  const start = async (items: Item[]) => {
+    const small = localStorage.getItem('wasl-shrink') === '1';
+    add(small ? await Promise.all(items.map(i => (typeof i === 'string' ? i : shrink(i)))) : items);
     if (secret) return;
     const created = newSecret();
     history.replaceState(null, '', `#${created}`);
@@ -49,10 +50,10 @@ export function App() {
   };
   // Opened from another app's share menu.
   useEffect(() => {
-    takeShared().then(items => { if (items.length) start(items); }).catch(console.error);
+    takeShared().then(items => { if (items.length) return start(items); }).catch(console.error);
   }, []);
   const leave = () => {
-    if (transfers.some(t => !isFinished(t)) && !confirm('هناك ملفات لم يكتمل نقلها. هل تريد إنهاء الاتصال؟')) return;
+    if (transfers.some(t => !isFinished(t)) && !confirm(tr('هناك ملفات لم يكتمل نقلها. هل تريد إنهاء الاتصال؟', 'Some items have not finished. End the connection?'))) return;
     history.replaceState(null, '', location.pathname);
     setSecret(null);
   };
@@ -61,18 +62,19 @@ export function App() {
     <DropArea onFiles={start}>
       <header className="top">
         <Wordmark state={secret ? state : null} />
-        {secret && <button className="btn quiet" onClick={leave}>إنهاء الاتصال</button>}
+        {secret && <button className="btn quiet" onClick={leave}>{tr('إنهاء الاتصال', 'End')}</button>}
       </header>
       <main>
         {cannotDownload && (
           <p className="warning" role="alert">
-            هذا المتصفح المدمج قد لا يحفظ الملفات. انسخ الرابط وافتحه في Chrome أو متصفح هاتفك قبل الاستلام.
+            {tr('هذا المتصفح المدمج قد لا يحفظ الملفات. انسخ الرابط وافتحه في Chrome أو متصفح هاتفك قبل الاستلام.',
+              'This in-app browser may not save files. Copy the link and open it in Chrome or your phone’s browser first.')}
           </p>
         )}
         {!secret ? <Home onFiles={start} /> : (
           <>
             {connected
-              ? <p className="status" role="status">الجهازان متصلان. أبقِ هذه الصفحة مفتوحة حتى ينتهي النقل.</p>
+              ? <p className="status" role="status">{tr('الجهازان متصلان. أبقِ هذه الصفحة مفتوحة حتى ينتهي النقل.', 'Connected. Keep this page open until the transfer finishes.')}</p>
               : <Connect secret={secret} state={state} invited={invited} retry={session.retry} />}
             {(connected || transfers.length > 0) && <TransferList {...session} connected={connected} onFiles={start} />}
           </>
@@ -89,7 +91,7 @@ export function App() {
 function Wordmark({ state }: { state: LinkState | null }) {
   const joined = state === null || state === 'connected';
   return (
-    <h1 className={`wordmark ${joined ? 'joined' : 'apart'} ${state ? 'live' : ''}`} aria-label="وصل">
+    <h1 dir="rtl" className={`wordmark ${joined ? 'joined' : 'apart'} ${state ? 'live' : ''}`} aria-label={tr('وصل', 'Wasl')}>
       <span aria-hidden="true">وصـ</span>
       <span aria-hidden="true" className="stroke">{'ـ'.repeat(12)}</span>
       <span aria-hidden="true">ـل</span>
@@ -101,20 +103,32 @@ function Home({ onFiles }: { onFiles: (files: Item[]) => void }) {
   const { install, manual } = useInstall();
   return (
     <section className="home">
-      <p className="lead">أرسل صورك وفيديوهاتك وأي ملف من جهازك إلى أي جهاز، مهما كانت المسافة.</p>
+      <p className="lead">{tr('أرسل صورك وفيديوهاتك وأي ملف من جهازك إلى أي جهاز، مهما كانت المسافة.', 'Send photos, videos and any file from your device to any other, near or far.')}</p>
       <div className="actions">
-        <PickFiles className="btn primary big" onFiles={onFiles}>اختيار ملفات للإرسال</PickFiles>
-        <button className="btn big" onClick={() => onFiles([])}>استقبال ملفات</button>
+        <PickFiles className="btn primary big" onFiles={onFiles}>{tr('اختيار ملفات للإرسال', 'Choose files to send')}</PickFiles>
+        <button className="btn big" onClick={() => onFiles([])}>{tr('استقبال ملفات', 'Receive files')}</button>
       </div>
+      <Sources onFiles={onFiles} />
       <Composer onSend={text => onFiles([text])} />
+      <JoinByCode />
       <p className="note">
-        يفتح الطرف الآخر رابطًا من هاتفه أو كمبيوتره، بلا تثبيت ولا حساب.
-        تنتقل الملفات مشفّرة بين الجهازين ولا تُحفظ على أي خادم.
+        {tr('يفتح الطرف الآخر رابطًا من هاتفه أو كمبيوتره، بلا تثبيت ولا حساب.',
+          'The other person opens a link on their phone or computer. No install, no account.')}
       </p>
-      {install && <button className="btn add" onClick={install}><Smartphone /> إضافة وصل إلى الشاشة الرئيسية</button>}
+      <details>
+        <summary>{tr('كيف نحمي ملفاتك', 'How your files are protected')}</summary>
+        <ul>
+          <li>{tr('تنتقل الملفات مشفّرة بين الجهازين، ولا تُحفظ على خادمنا.', 'Files travel encrypted between the two devices and are not stored on our server.')}</li>
+          <li>{tr('لا يصل إليك أي ملف قبل أن توافق عليه. النصوص والروابط تصل مباشرة.', 'No file reaches you until you accept it. Texts and links arrive right away.')}</li>
+          <li>{tr('الرمز هو المفتاح: من يملك الرابط أو الرمز يستطيع الاتصال بك، فأرسله لمن تريد فقط.', 'The code is the key: anyone with the link or code can connect to you, so share it only with the right person.')}</li>
+          <li>{tr('يتصل جهازان فقط في كل مرة، وقد يرى كل منهما عنوان شبكة الآخر (IP).', 'Only two devices connect at a time, and each may see the other’s network address (IP).')}</li>
+        </ul>
+      </details>
+      {install && <button className="btn add" onClick={install}><Smartphone /> {tr('إضافة وصل إلى الشاشة الرئيسية', 'Add Wasl to the home screen')}</button>}
       {manual && (
-        <p className="note">لفتح وصل كتطبيق: اضغط زر المشاركة في Safari، ثم «إضافة إلى الشاشة الرئيسية».</p>
+        <p className="note">{tr('لفتح وصل كتطبيق: اضغط زر المشاركة في Safari، ثم «إضافة إلى الشاشة الرئيسية».', 'To open Wasl like an app: tap Share in Safari, then “Add to Home Screen”.')}</p>
       )}
+      <button className="btn add" lang={lang === 'ar' ? 'en' : 'ar'} onClick={switchLang}>{tr('English', 'العربية')}</button>
     </section>
   );
 }
@@ -129,16 +143,42 @@ function Composer({ onSend }: { onSend: (text: string) => void }) {
       setText('');
     }}>
       <textarea rows={1} dir="auto" value={text} onChange={event => setText(event.target.value)}
-        placeholder="اكتب نصًا أو الصق رابطًا" aria-label="نص للإرسال" />
-      <button className="btn" disabled={!text.trim()}><Send /> إرسال</button>
+        placeholder={tr('اكتب نصًا أو الصق رابطًا', 'Type a text or paste a link')} aria-label={tr('نص للإرسال', 'Text to send')} />
+      <button className="btn" disabled={!text.trim()}><Send /> {tr('إرسال', 'Send')}</button>
+    </form>
+  );
+}
+
+/** For when the camera is not an option. */
+function JoinByCode() {
+  const [text, setText] = useState('');
+  const code = parseSecret(text);
+  return (
+    <form className="composer" onSubmit={event => {
+      event.preventDefault();
+      if (code) location.hash = code;
+    }}>
+      <input dir="ltr" value={text} onChange={event => setText(event.target.value)} autoComplete="off"
+        autoCapitalize="characters" spellCheck={false} placeholder={tr('لديك رمز؟ اكتبه هنا', 'Have a code? Enter it here')}
+        aria-label={tr('رمز الاتصال', 'Connection code')} />
+      <button className="btn" disabled={!code}>{tr('اتصال', 'Connect')}</button>
     </form>
   );
 }
 
 const PROBLEMS: Partial<Record<LinkState, [title: string, help: string]>> = {
-  full: ['هذا الرابط مستخدم بين جهازين', 'اطلب من المرسل رابطًا جديدًا، أو أغلق الصفحة على الجهاز الآخر ثم أعد المحاولة.'],
-  failed: ['تعذّر الوصول بين الجهازين', 'قد تمنع إحدى الشبكتين الاتصال المباشر. جرّب شبكة Wi-Fi أخرى أو بيانات الهاتف، ثم أعد المحاولة.'],
-  offline: ['لا يوجد اتصال بالإنترنت', 'تحقق من الشبكة. سيعود الاتصال تلقائيًا.'],
+  full: [
+    tr('هذا الرابط مستخدم بين جهازين', 'Two devices are already using this link'),
+    tr('اطلب من المرسل رابطًا جديدًا، أو أغلق الصفحة على الجهاز الآخر ثم أعد المحاولة.', 'Ask the sender for a new link, or close the page on the other device and try again.'),
+  ],
+  failed: [
+    tr('تعذّر الوصول بين الجهازين', 'The devices could not reach each other'),
+    tr('قد تمنع إحدى الشبكتين الاتصال المباشر. جرّب شبكة Wi-Fi أخرى أو بيانات الهاتف، ثم أعد المحاولة.', 'One of the networks may block direct connections. Try another Wi-Fi or mobile data, then try again.'),
+  ],
+  offline: [
+    tr('لا يوجد اتصال بالإنترنت', 'No internet connection'),
+    tr('تحقق من الشبكة. سيعود الاتصال تلقائيًا.', 'Check your network. Wasl reconnects on its own.'),
+  ],
 };
 
 function Connect({ secret, state, invited, retry }: {
@@ -150,26 +190,27 @@ function Connect({ secret, state, invited, retry }: {
       <section className="panel" role="alert">
         <h2>{problem[0]}</h2>
         <p>{problem[1]}</p>
-        {state === 'failed' && <button className="btn primary" onClick={retry}>إعادة المحاولة</button>}
-        {state === 'full' && <button className="btn primary" onClick={() => location.reload()}>إعادة المحاولة</button>}
+        {state === 'failed' && <button className="btn primary" onClick={retry}>{tr('إعادة المحاولة', 'Try again')}</button>}
+        {state === 'full' && <button className="btn primary" onClick={() => location.reload()}>{tr('إعادة المحاولة', 'Try again')}</button>}
       </section>
     );
   }
   if (state === 'linking' || state === 'joining') {
-    return <p className="status" role="status">جارٍ وصل الجهازين…</p>;
+    return <p className="status" role="status">{tr('جارٍ وصل الجهازين…', 'Connecting the devices…')}</p>;
   }
   return (
     <section className="panel invite">
-      <h2>{invited ? 'في انتظار الجهاز الآخر' : 'افتح هذا الرابط على الجهاز الآخر'}</h2>
+      <h2>{invited ? tr('في انتظار الجهاز الآخر', 'Waiting for the other device') : tr('افتح هذا الرابط على الجهاز الآخر', 'Open this link on the other device')}</h2>
       {invited
-        ? <p>أبقِ هذه الصفحة مفتوحة. إن أُغلقت الصفحة على الجهاز الآخر فاطلب فتحها من جديد.</p>
-        : <p>وجّه كاميرا الهاتف الآخر إلى الرمز، أو أرسل الرابط في أي محادثة.</p>}
-      <Invite url={`${location.origin}/#${secret}`} />
+        ? <p>{tr('أبقِ هذه الصفحة مفتوحة، وتأكد أن الرمز نفسه يظهر على الجهاز الآخر وأن صفحته مفتوحة.', 'Keep this page open, and check that the other device shows the same code and has its page open.')}</p>
+        : <p>{tr('وجّه كاميرا الهاتف الآخر إلى الرمز، أو أرسل الرابط في أي محادثة.', 'Point the other phone’s camera at the code, or send the link in any chat.')}</p>}
+      <Invite secret={secret} />
     </section>
   );
 }
 
-function Invite({ url }: { url: string }) {
+function Invite({ secret }: { secret: string }) {
+  const url = `${location.origin}/#${secret}`;
   const [qr, setQr] = useState('');
   const [copied, setCopied] = useCopied();
   useEffect(() => {
@@ -178,19 +219,20 @@ function Invite({ url }: { url: string }) {
 
   return (
     <>
-      {qr && <img className="qr" src={qr} width={240} height={240} alt="رمز QR يفتح رابط الاتصال" />}
-      <input className="link" dir="ltr" readOnly value={url} aria-label="رابط الاتصال" onFocus={e => e.target.select()} />
+      {qr && <img className="qr" src={qr} width={240} height={240} alt={tr('رمز QR يفتح رابط الاتصال', 'QR code that opens the link')} />}
+      <p className="code">{tr('أو اكتب هذا الرمز في الموقع:', 'Or enter this code on the site:')} <bdi>{formatSecret(secret)}</bdi></p>
+      <input className="link" dir="ltr" readOnly value={url} aria-label={tr('رابط الاتصال', 'Connection link')} onFocus={e => e.target.select()} />
       <div className="actions">
         {'share' in navigator && (
           <button className="btn primary" onClick={() => navigator.share({ url }).catch(() => {})}>
-            <Share2 /> مشاركة الرابط
+            <Share2 /> {tr('مشاركة الرابط', 'Share link')}
           </button>
         )}
         <button className="btn" onClick={() => navigator.clipboard.writeText(url).then(setCopied)}>
-          {copied ? <><Check /> نُسخ الرابط</> : <><Copy /> نسخ الرابط</>}
+          {copied ? <><Check /> {tr('نُسخ الرابط', 'Link copied')}</> : <><Copy /> {tr('نسخ الرابط', 'Copy link')}</>}
         </button>
       </div>
-      <p className="note">أي شخص لديه الرابط يستطيع الاتصال بك، فأرسله لمن تريد فقط.</p>
+      <p className="note">{tr('أي شخص لديه الرابط يستطيع الاتصال بك، فأرسله لمن تريد فقط.', 'Anyone with this link can connect to you, so send it only to the right person.')}</p>
     </>
   );
 }
@@ -205,14 +247,14 @@ function TransferList({ transfers, accept, cancel, connected, onFiles }: {
     <section className="transfers">
       {offers.length > 1 && connected && (
         <div className="bulk">
-          <span>{countFiles(offers.length)} بانتظار موافقتك · <Size bytes={offers.reduce((sum, t) => sum + t.size, 0)} /></span>
-          <button className="btn primary" onClick={() => offers.forEach(t => accept(t.key))}>قبول الكل</button>
+          <span>{countFiles(offers.length)} {tr('بانتظار موافقتك', 'waiting for you')} · <Size bytes={offers.reduce((sum, t) => sum + t.size, 0)} /></span>
+          <button className="btn primary" onClick={() => offers.forEach(t => accept(t.key))}>{tr('قبول الكل', 'Accept all')}</button>
         </div>
       )}
       {received.length > 1 && (
         <div className="bulk">
-          <span>ملفات مستلمة: {received.length}</span>
-          <SaveButton className="btn" transfers={received}>حفظ الكل</SaveButton>
+          <span>{tr('ملفات مستلمة:', 'Files received:')} {received.length}</span>
+          <SaveButton className="btn" transfers={received}>{tr('حفظ الكل', 'Save all')}</SaveButton>
         </div>
       )}
       <ul>
@@ -222,12 +264,27 @@ function TransferList({ transfers, accept, cancel, connected, onFiles }: {
             : <TextRow key={t.key} t={t} text={t.text} connected={connected} cancel={cancel} />
         ))}
       </ul>
-      {transfers.length === 0 && <p className="note">لا يوجد شيء بعد. أضف ملفات أو اكتب نصًا، أو انتظر ما يرسله الطرف الآخر.</p>}
+      {transfers.length === 0 && <p className="note">{tr('لا يوجد شيء بعد. أضف ملفات أو اكتب نصًا، أو انتظر ما يرسله الطرف الآخر.', 'Nothing here yet. Add files, type a text, or wait for the other side.')}</p>}
       <PickFiles className={`btn add ${transfers.length === 0 ? 'primary big' : ''}`} onFiles={onFiles}>
-        <Plus /> إضافة ملفات
+        <Plus /> {tr('إضافة ملفات', 'Add files')}
       </PickFiles>
+      <Sources onFiles={onFiles} />
+      <ShrinkOption />
       <Composer onSend={text => onFiles([text])} />
     </section>
+  );
+}
+
+function ShrinkOption() {
+  const [on, setOn] = useState(localStorage.getItem('wasl-shrink') === '1');
+  return (
+    <label className="option">
+      <input type="checkbox" checked={on} onChange={event => {
+        setOn(event.target.checked);
+        localStorage.setItem('wasl-shrink', event.target.checked ? '1' : '0');
+      }} />
+      {tr('تصغير الصور التي أضيفها لإرسال أسرع', 'Shrink photos I add, to send faster')}
+    </label>
   );
 }
 
@@ -236,8 +293,8 @@ function TextRow({ t, text, connected, cancel }: {
 }) {
   const [copied, setCopied] = useCopied();
   const incoming = t.direction === 'in';
-  const status = incoming ? 'نص من الطرف الآخر'
-    : t.status === 'offered' ? (connected ? 'جارٍ الإرسال' : 'جاهز للإرسال') : describe(t, connected);
+  const status = incoming ? tr('نص من الطرف الآخر', 'Text from the other side')
+    : t.status === 'offered' ? (connected ? tr('جارٍ الإرسال', 'Sending') : tr('جاهز للإرسال', 'Ready to send')) : describe(t, connected);
   return (
     <li className={`row ${t.status}`} data-status={t.status} data-direction={t.direction}>
       <span className="preview glyph"><MessageSquareText /></span>
@@ -247,15 +304,15 @@ function TextRow({ t, text, connected, cancel }: {
       </div>
       <div className="tools">
         {incoming && /^https?:\/\/\S+$/i.test(text) && (
-          <a className="btn" href={text} target="_blank" rel="noopener noreferrer">فتح الرابط</a>
+          <a className="btn" href={text} target="_blank" rel="noopener noreferrer">{tr('فتح الرابط', 'Open link')}</a>
         )}
         {incoming && (
           <button className="btn primary" onClick={() => navigator.clipboard.writeText(text).then(setCopied)}>
-            {copied ? <><Check /> نُسخ</> : <><Copy /> نسخ</>}
+            {copied ? <><Check /> {tr('نُسخ', 'Copied')}</> : <><Copy /> {tr('نسخ', 'Copy')}</>}
           </button>
         )}
         {!isFinished(t) && (
-          <button className="btn icon" onClick={() => cancel(t.key)} aria-label="إلغاء النص"><X /></button>
+          <button className="btn icon" onClick={() => cancel(t.key)} aria-label={tr('إلغاء النص', 'Cancel text')}><X /></button>
         )}
       </div>
     </li>
@@ -287,25 +344,25 @@ function Row({ t, connected, accept, cancel }: {
         <span className="meta">{describe(t, connected)} · <Size bytes={t.size} /></span>
         {moving && (
           <>
-            <progress max={t.size} value={t.bytes} aria-label={`تقدم ${t.name}`} />
+            <progress max={t.size} value={t.bytes} aria-label={`${tr('تقدم', 'Progress of')} ${t.name}`} />
             <span className="meta">
               <bdi>{percent}%</bdi>
-              {t.speed > 0 && <> · <Size bytes={t.speed} />/ث{remaining(t)}</>}
+              {t.speed > 0 && <> · <Size bytes={t.speed} />{tr('/ث', '/s')}{remaining(t)}</>}
             </span>
           </>
         )}
       </div>
       <div className="tools">
         {incoming && t.status === 'offered' && connected && (
-          <button className="btn primary" onClick={() => accept(t.key)}>قبول</button>
+          <button className="btn primary" onClick={() => accept(t.key)}>{tr('قبول', 'Accept')}</button>
         )}
         {t.blob && canShare(t) && (
-          <button className="btn icon" onClick={() => share([t])} aria-label={`مشاركة ${t.name}`}><Share2 /></button>
+          <button className="btn icon" onClick={() => share([t])} aria-label={`${tr('مشاركة', 'Share')} ${t.name}`}><Share2 /></button>
         )}
-        {t.blob && <SaveButton className="btn primary" transfers={[t]}>حفظ</SaveButton>}
+        {t.blob && <SaveButton className="btn primary" transfers={[t]}>{tr('حفظ', 'Save')}</SaveButton>}
         {!isFinished(t) && (
           <button className="btn icon" onClick={() => cancel(t.key)}
-            aria-label={incoming && t.status === 'offered' ? `رفض ${t.name}` : `إلغاء ${t.name}`}>
+            aria-label={incoming && t.status === 'offered' ? `${tr('رفض', 'Decline')} ${t.name}` : `${tr('إلغاء', 'Cancel')} ${t.name}`}>
             <X />
           </button>
         )}
@@ -325,7 +382,7 @@ function SaveButton({ transfers, className, children }: {
   }, [started]);
   return (
     <button className={className} onClick={async () => setStarted(await save(transfers) === 'downloading')}>
-      {started ? <><Check /> في التنزيلات</> : <><Download /> {children}</>}
+      {started ? <><Check /> {tr('في التنزيلات', 'In Downloads')}</> : <><Download /> {children}</>}
     </button>
   );
 }
@@ -334,25 +391,28 @@ function describe(t: Transfer, connected: boolean): string {
   const incoming = t.direction === 'in';
   switch (t.status) {
     case 'offered':
-      if (incoming) return 'بانتظار موافقتك';
-      return connected ? 'بانتظار موافقة الطرف الآخر' : 'جاهز للإرسال';
-    case 'queued': return 'في الدور';
-    case 'active': return incoming ? 'جارٍ الاستلام' : 'جارٍ الإرسال';
-    case 'paused': return 'انقطع الاتصال، وسيُستأنف عند عودته';
-    case 'done': return incoming ? 'اكتمل الاستلام' : 'وصل إلى الطرف الآخر';
-    case 'declined': return incoming ? 'رفضته' : 'رفضه الطرف الآخر';
-    case 'cancelled': return 'أُلغي';
-    case 'failed': return incoming ? 'لم يكتمل. اطلب إرساله من جديد' : 'تعذّرت قراءة الملف. أضفه من جديد';
+      if (incoming) return tr('بانتظار موافقتك', 'Waiting for you');
+      return connected ? tr('بانتظار موافقة الطرف الآخر', 'Waiting for the other side') : tr('جاهز للإرسال', 'Ready to send');
+    case 'queued': return tr('في الدور', 'Queued');
+    case 'active': return incoming ? tr('جارٍ الاستلام', 'Receiving') : tr('جارٍ الإرسال', 'Sending');
+    case 'paused': return tr('انقطع الاتصال، وسيُستأنف عند عودته', 'Connection lost. Resumes when it returns');
+    case 'done': return incoming ? tr('اكتمل الاستلام', 'Received') : tr('وصل إلى الطرف الآخر', 'Delivered');
+    case 'declined': return incoming ? tr('رفضته', 'You declined') : tr('رفضه الطرف الآخر', 'Declined by the other side');
+    case 'cancelled': return tr('أُلغي', 'Cancelled');
+    case 'failed': return incoming ? tr('لم يكتمل. اطلب إرساله من جديد', 'Incomplete. Ask for it again')
+      : tr('تعذّرت قراءة الملف. أضفه من جديد', 'The file could not be read. Add it again');
   }
 }
 
-const countFiles = (n: number) => (n === 2 ? 'ملفان' : n <= 10 ? `${n} ملفات` : `${n} ملفًا`);
+const countFiles = (n: number) =>
+  tr(n === 2 ? 'ملفان' : n <= 10 ? `${n} ملفات` : `${n} ملفًا`, `${n} files`);
 
 function remaining(t: Transfer): string {
   const seconds = (t.size - t.bytes) / t.speed;
-  if (seconds < 60) return ' · أقل من دقيقة';
+  if (seconds < 60) return tr(' · أقل من دقيقة', ' · under a minute');
   const minutes = Math.round(seconds / 60);
-  return minutes < 60 ? ` · نحو ${minutes} د` : ` · نحو ${Math.round(minutes / 60)} س`;
+  const hours = Math.round(minutes / 60);
+  return minutes < 60 ? tr(` · نحو ${minutes} د`, ` · about ${minutes} min`) : tr(` · نحو ${hours} س`, ` · about ${hours} h`);
 }
 
 function Preview({ t }: { t: Transfer }) {
@@ -390,7 +450,7 @@ function PickFiles({ onFiles, className, children }: {
 function DropArea({ onFiles, children }: { onFiles: (files: Item[]) => void; children: ReactNode }) {
   const [over, setOver] = useState(false);
   return (
-    <div className={`page ${over ? 'over' : ''}`}
+    <div className={`page ${over ? 'over' : ''}`} data-drop={tr('أفلت الملفات لإرسالها', 'Drop files to send them')}
       onDragOver={event => { event.preventDefault(); setOver(true); }}
       onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setOver(false); }}
       onDrop={event => {

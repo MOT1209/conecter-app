@@ -2,9 +2,11 @@
 // Needs `npm run build` first and Playwright with Chromium available.
 // SHOTS=<dir> also saves screenshots.
 import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 
@@ -17,11 +19,14 @@ server.stderr.pipe(process.stderr);
 await once(server.stdout, 'data');
 
 // Without a UTF-8 locale Chromium on Linux drops Arabic file names.
-const browser = await chromium.launch({ env: { ...process.env, LC_ALL: 'C.UTF-8' } });
+const browser = await chromium.launch({
+  env: { ...process.env, LC_ALL: 'C.UTF-8' },
+  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+});
 const sha = data => createHash('sha256').update(data).digest('hex');
 const errors = [];
 async function phone(name, options = {}) {
-  const context = await browser.newContext({ ...devices[name], ...options });
+  const context = await browser.newContext({ locale: 'ar', permissions: ['microphone'], ...devices[name], ...options });
   // Headless Chromium has no share sheet; phones do.
   await context.addInitScript(() => {
     window.shared = [];
@@ -39,15 +44,21 @@ async function phone(name, options = {}) {
 const shot = async (page, name) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true }); };
 const rows = (page, status) => page.locator(`.row[data-status="${status}"]`);
 
+async function fits(page) {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  assert.ok(overflow <= 0, `page overflows by ${overflow}px`);
+}
+
 try {
   const a = await phone('Pixel 7');
   const b = await phone('iPhone 14', { colorScheme: 'dark' });
   await a.goto(BASE);
+  await fits(a);
   await shot(a, '1-home');
 
   const video = randomBytes(40 * 1024 * 1024);
   const photo = await a.locator('.wordmark').screenshot();
-  await a.locator('input[type=file]').setInputFiles([
+  await a.locator('input[type=file][multiple]:not([webkitdirectory])').first().setInputFiles([
     { name: 'صورة العائلة.png', mimeType: 'image/png', buffer: photo },
     { name: 'رحلة.bin', mimeType: 'application/octet-stream', buffer: video },
   ]);
@@ -74,7 +85,7 @@ try {
   assert.equal(sha(await readFile(await (await saved).path())), sha(video), 'content differs');
   console.log('ok - phone to phone, 40 MB intact');
 
-  await b.locator('input[type=file]').setInputFiles({ name: 'رد.txt', mimeType: 'text/plain', buffer: Buffer.from('شكرًا') });
+  await b.locator('input[type=file][multiple]:not([webkitdirectory])').first().setInputFiles({ name: 'رد.txt', mimeType: 'text/plain', buffer: Buffer.from('شكرًا') });
   await rows(a, 'offered').getByRole('button', { name: 'قبول' }).click();
   await rows(a, 'done').filter({ hasText: 'رد' }).waitFor();
   // Android: saving downloads at once; sharing is a separate button.
@@ -94,6 +105,61 @@ try {
   await a.getByRole('link', { name: 'فتح الرابط' }).waitFor();
   await shot(a, '7-text');
   console.log('ok - text and links');
+
+  // Extras: a folder, a voice note and a shrunken photo.
+  const folder = await mkdtemp(join(tmpdir(), 'wasl-'));
+  await mkdir(join(folder, 'رحلة', 'صور'), { recursive: true });
+  await writeFile(join(folder, 'رحلة', 'اقرأ.txt'), 'مرحبا');
+  await writeFile(join(folder, 'رحلة', 'صور', 'a.bin'), video.subarray(0, 100_000));
+  await b.locator('input[webkitdirectory]').setInputFiles(join(folder, 'رحلة'));
+  await rows(a, 'offered').filter({ hasText: 'رحلة.zip' }).getByRole('button', { name: 'قبول' }).click();
+  const zipped = a.waitForEvent('download');
+  await rows(a, 'done').filter({ hasText: 'رحلة.zip' }).getByRole('button', { name: 'حفظ' }).click();
+  execFileSync('python3', ['-I', '-c', `
+import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+assert z.testzip() is None
+assert sorted(z.namelist()) == sorted(['رحلة/اقرأ.txt', 'رحلة/صور/a.bin']), z.namelist()
+assert z.read('رحلة/اقرأ.txt').decode() == 'مرحبا'`, await (await zipped).path()]);
+  console.log('ok - folder as a zip');
+
+  await b.getByRole('button', { name: 'تسجيل صوتي' }).click();
+  await b.waitForTimeout(1500);
+  await b.getByRole('button', { name: 'إيقاف وإرسال' }).click();
+  await rows(a, 'offered').filter({ hasText: 'تسجيل' }).getByRole('button', { name: 'قبول' }).click();
+  await rows(a, 'done').filter({ hasText: 'تسجيل' }).locator('audio').waitFor();
+  console.log('ok - voice note');
+
+  const big = Buffer.from(await b.evaluate(async () => {
+    const c = Object.assign(document.createElement('canvas'), { width: 4000, height: 3000 });
+    const x = c.getContext('2d');
+    for (let i = 0; i < 4000; i++) { x.fillStyle = `hsl(${i * 7},80%,50%)`; x.fillRect((i * 97) % 4000, (i * 57) % 3000, 60, 60); }
+    return (await new Promise(r => c.toBlob(r, 'image/jpeg', 1))).arrayBuffer().then(d => [...new Uint8Array(d)]);
+  }));
+  await b.getByLabel('تصغير الصور').check();
+  await b.locator('input[type=file][multiple]').first().setInputFiles({ name: 'كبيرة.jpg', mimeType: 'image/jpeg', buffer: big });
+  await rows(a, 'offered').filter({ hasText: 'كبيرة' }).getByRole('button', { name: 'قبول' }).click();
+  const small = rows(a, 'done').filter({ hasText: 'كبيرة' }).locator('img');
+  await small.waitFor();
+  assert.equal(await small.evaluate(async img => { await img.decode(); return img.naturalWidth; }), 2048);
+  await shot(a, '9-extras');
+  console.log('ok - photo shrunk');
+
+  // Joining by typing the code, in English.
+  const [d, e] = [await phone('Pixel 7', { locale: 'en-US' }), await phone('iPhone 14', { locale: 'en-US' })];
+  await d.goto(BASE);
+  await fits(d);
+  await shot(d, '10-english');
+  await d.getByRole('button', { name: 'Receive files' }).click();
+  const code = await d.locator('.code bdi').innerText();
+  await e.goto(BASE);
+  await e.getByLabel('Connection code').fill(code.toLowerCase());
+  await e.getByRole('button', { name: 'Connect' }).click();
+  await d.getByText('Connected.').waitFor();
+  for (const page of [d, e]) {
+    assert.ok(!/[\u0600-\u06ff]/.test(await page.locator('main').innerText()), 'untranslated text');
+  }
+  console.log('ok - joined by code, in English');
 
   // What Android does when the user picks Wasl in the gallery's share menu.
   const s = await phone('Pixel 7');
@@ -124,7 +190,7 @@ try {
 
   await b.reload();
   await b.getByText('الجهازان متصلان').waitFor();
-  await a.locator('input[type=file]').setInputFiles({ name: 'بعد.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  await a.locator('input[type=file][multiple]:not([webkitdirectory])').first().setInputFiles({ name: 'بعد.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
   await rows(b, 'offered').getByRole('button', { name: 'قبول' }).click();
   await rows(a, 'done').filter({ hasText: 'بعد' }).waitFor();
   console.log('ok - reconnects after a reload');
@@ -133,10 +199,7 @@ try {
   await a.getByText('افتح هذا الرابط على الجهاز الآخر').waitFor();
   console.log('ok - notices the other side leaving');
 
-  for (const page of [a, c]) {
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-    assert.ok(overflow <= 0, `page overflows by ${overflow}px`);
-  }
+  for (const page of [a, c, d, s]) await fits(page);
   assert.deepEqual(errors, []);
   console.log('ok - no page errors');
 } finally {

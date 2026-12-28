@@ -94,7 +94,7 @@ test('a text arrives once without being accepted, even if sent before connecting
   await settle();
   assert.equal(a.list()[0].status, 'done');
   assert.deepEqual([b.list()[0].text, b.list()[0].status], ['مرحبا https://example.com', 'done']);
-  assert.deepEqual([b.list()[1].name, b.list()[1].status], ['نص.txt', 'offered']); // too long: a file
+  assert.deepEqual([b.list()[1].name, b.list()[1].status], ['text.txt', 'offered']); // too long: a file
   cut();
   connect(a, b);
   await settle();
