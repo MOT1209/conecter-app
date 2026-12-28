@@ -104,8 +104,8 @@ jobs:
           # Says where the tests are stuck instead of only timing out.
           (sleep 420; for p in $(pgrep -f 'Gradle Test Executor'); do jstack "$p"; done) &
           timeout 480 ./gradlew testDebugUnitTest --no-daemon --stacktrace
-          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do timeout 60 ./gradlew testDebugUnitTest --rerun --tests '*ViewModelTest' > /tmp/o & g=$!
-            sleep 50; if kill -0 $g 2>/dev/null; then for p in $(pgrep -f 'Gradle Test Executor'); do jstack "$p"; done; exit 1; fi; tail -3 /tmp/o; done
+          for i in $(seq 40); do timeout 60 ./gradlew testDebugUnitTest --rerun --tests '*ViewModelTest' > /tmp/o & g=$!
+            for t in $(seq 25); do kill -0 $g 2>/dev/null || break; sleep 2; done; if kill -0 $g 2>/dev/null; then for p in $(pgrep -f 'Gradle Test Executor'); do jstack "$p"; done; exit 1; fi; tail -3 /tmp/o; done
 
   android-internet:
     name: Android (receives over the internet screen)

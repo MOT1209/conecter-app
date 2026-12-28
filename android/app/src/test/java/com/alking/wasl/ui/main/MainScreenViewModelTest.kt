@@ -4,7 +4,10 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import org.bouncycastle.jce.provider.BouncyCastleProvider
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import org.junit.Before
+import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.Assert.*
 import org.junit.runner.RunWith
@@ -16,6 +19,19 @@ import org.robolectric.annotation.Config
 class MainScreenViewModelTest {
 
     private lateinit var viewModel: MainScreenViewModel
+
+    companion object {
+        /**
+         * Bouncy Castle's jars are signed, and Java checks a signed jar on first
+         * use. When that was the view model's background thread while Robolectric
+         * was loading classes too, the two waited for each other for ever.
+         */
+        @BeforeClass @JvmStatic
+        fun openSignedJars() {
+            JcaContentSignerBuilder("SHA256withRSA")
+            BouncyCastleProvider()
+        }
+    }
 
     @Before
     fun setup() {
