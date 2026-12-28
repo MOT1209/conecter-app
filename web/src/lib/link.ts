@@ -1,3 +1,4 @@
+import { Lanes } from './lanes.ts';
 import type { Room } from './room.ts';
 
 /**
@@ -31,6 +32,7 @@ export class Link {
   private socket: WebSocket | null = null;
   private pc: RTCPeerConnection | null = null;
   private channel: RTCDataChannel | null = null;
+  private lanes: Lanes | null = null;
   private me = crypto.randomUUID();
   private remote: string | null = null;
   private peerPresent = false;
@@ -45,7 +47,7 @@ export class Link {
   private readonly iceServers: RTCIceServer[];
   private readonly events: {
     state(state: LinkState): void;
-    open(channel: RTCDataChannel): void;
+    open(channel: RTCDataChannel, lanes: () => RTCDataChannel[]): void;
     lost(): void;
     message(data: string | ArrayBuffer): void;
   };
@@ -178,9 +180,15 @@ export class Link {
       this.attempts = 0;
       this.channel = channel;
       this.report();
-      this.events.open(channel);
+      const lanes = new Lanes(channel, this.iceServers, this.me > remote, data => {
+        if (this.channel === channel) this.events.message(data);
+      });
+      this.lanes = lanes;
+      this.events.open(channel, () => lanes.open());
     };
-    channel.onmessage = event => { if (this.channel === channel) this.events.message(event.data); };
+    channel.onmessage = event => {
+      if (this.channel === channel && !this.lanes?.receive(event.data)) this.events.message(event.data);
+    };
     channel.onclose = () => { if (this.pc === pc) this.restart(); };
 
     if (this.me > remote) {
@@ -203,6 +211,8 @@ export class Link {
     this.pc = null;
     this.channel = null;
     this.remote = null;
+    this.lanes?.close();
+    this.lanes = null;
     pc?.close();
     if (wasOpen) this.events.lost();
   }

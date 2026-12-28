@@ -7,12 +7,14 @@ import { lang, switchLang, tr } from './lib/i18n.ts';
 import { shrink } from './lib/shrink.ts';
 import { Sources } from './Sources.tsx';
 import { isFinished, type Transfer } from './lib/transfers.ts';
-import { cannotDownload, canShare, save, share } from './lib/save.ts';
+import { cannotDownload, canShare, save, share, type Received } from './lib/save.ts';
 import { useInstall } from './lib/install.ts';
 import { takeShared } from './lib/shared.ts';
 import type { PairState } from './lib/pairing.ts';
 import type { LinkState } from './lib/link.ts';
 import { loadDevices, storeDevices, withDevice, type Device } from './lib/devices.ts';
+import { disk, forget, loadKept } from './lib/disk.ts';
+import { bytesIn, type Kept } from './lib/storage.ts';
 import type { Presence } from '../server/presence.ts';
 import { useSession, useWakeLock } from './useSession.ts';
 import { usePresence } from './usePresence.ts';
@@ -74,7 +76,7 @@ export function App() {
     return () => removeEventListener('hashchange', onHash);
   }, []);
 
-  // Closing the page ends the transfer, and unsaved files go with it.
+  // Closing the page interrupts the transfer, and loses what is not kept on disk.
   useEffect(() => {
     if (!busy) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -216,6 +218,56 @@ function Devices({ title, devices, presence, onOpen, onChange }: {
   );
 }
 
+/** Files from earlier visits that are incomplete or not saved yet. */
+function KeptFiles() {
+  const [files, setFiles] = useState<(Kept & { blob?: Blob; url?: string })[]>([]);
+  useEffect(() => {
+    let stale = false;
+    const urls: string[] = [];
+    void loadKept().then(async () => {
+      const kept = await Promise.all(disk.list().filter(k => !k.saved).map(async k => {
+        if (!k.done) return k;
+        const blob = await disk.file(k.key).catch(() => undefined);
+        if (!blob || stale) return null;
+        urls.push(URL.createObjectURL(blob));
+        return { ...k, blob, url: urls.at(-1) };
+      }));
+      if (!stale) setFiles(kept.filter(k => k !== null));
+    });
+    return () => { stale = true; urls.forEach(url => URL.revokeObjectURL(url)); };
+  }, []);
+  if (!files.length) return null;
+  const drop = (file: Kept) => {
+    if (!confirm(tr(`حذف «${file.name}» من وصل؟`, `Delete “${file.name}” from Wasl?`))) return;
+    forget(file.key);
+    setFiles(files.filter(f => f !== file));
+  };
+  return (
+    <section className="devices">
+      <h2>{tr('ملفات من مرة سابقة', 'Files from last time')}</h2>
+      <ul>
+        {files.map(file => (
+          <li className="row" key={file.key} data-kept={file.done ? 'done' : 'partial'}>
+            <div className="about">
+              <bdi className="name">{file.name}</bdi>
+              <span className="meta">
+                {file.done ? tr('وصل ولم تحفظه بعد', 'Received, not saved yet')
+                  : tr(`وصل منه ${Math.floor(bytesIn(file.have, file.size) / file.size * 100)}٪. اتصل بالمرسل ليرسل الملف نفسه، وسيكمل من هنا`,
+                    `${Math.floor(bytesIn(file.have, file.size) / file.size * 100)}% received. Connect to the sender and have them send the same file to continue`)}
+                {' · '}<Size bytes={file.size} />
+              </span>
+            </div>
+            <div className="tools">
+              {file.done && <SaveButton className="btn primary" transfers={[{ ...file, kept: file.key }]}>{tr('حفظ', 'Save')}</SaveButton>}
+              <button className="btn icon" onClick={() => drop(file)} aria-label={`${tr('حذف', 'Delete')} ${file.name}`}><Trash2 /></button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function SaveDevice({ state, ask, answer }: { state: PairState; ask: () => void; answer: (yes: boolean) => void }) {
   if (state === 'asking') {
     return (
@@ -232,7 +284,7 @@ function SaveDevice({ state, ask, answer }: { state: PairState; ask: () => void;
   if (state === 'asked') return <p className="hint" role="status">{tr('بانتظار موافقة الطرف الآخر على الحفظ…', 'Waiting for the other side to agree…')}</p>;
   if (state === 'saved') return <p className="hint" role="status">{tr('حُفظ الجهاز. ستجده في الصفحة الأولى في المرة القادمة.', 'Device saved. Find it on the first page next time.')}</p>;
   return (
-    <div>
+    <div className="save-device">
       <button className="btn" onClick={ask}><Smartphone /> {tr('حفظ هذا الجهاز للمرات القادمة', 'Save this device for next time')}</button>
       {state === 'declined' && <p className="hint">{tr('لم يوافق الطرف الآخر على الحفظ.', 'The other side did not agree.')}</p>}
     </div>
@@ -250,6 +302,7 @@ function Home({ onFiles, devices, presence, onOpen, onChange }: {
       {devices.length > 0 && (
         <Devices title={tr('أجهزتك', 'Your devices')} devices={devices} presence={presence} onOpen={onOpen} onChange={onChange} />
       )}
+      <KeptFiles />
       <div className="actions">
         <PickFiles className="btn primary big" onFiles={onFiles}>{tr('اختيار ملفات للإرسال', 'Choose files to send')}</PickFiles>
         <button className="btn big" onClick={() => onFiles([])}>{tr('استقبال ملفات', 'Receive files')}</button>
@@ -568,7 +621,7 @@ function Row({ t, connected, accept, cancel }: {
 }
 
 function SaveButton({ transfers, className, children }: {
-  transfers: Transfer[]; className: string; children: ReactNode;
+  transfers: Received[]; className: string; children: ReactNode;
 }) {
   const [started, setStarted] = useState(false);
   useEffect(() => {
@@ -587,6 +640,10 @@ function describe(t: Transfer, connected: boolean): string {
   const incoming = t.direction === 'in';
   switch (t.status) {
     case 'offered':
+      if (incoming && t.bytes > 0) {
+        const percent = Math.floor((t.bytes / t.size) * 100);
+        return tr(`وصل منه ${percent}٪ سابقًا. اقبله ليكمل`, `${percent}% already here. Accept to continue`);
+      }
       if (incoming) return tr('بانتظار موافقتك', 'Waiting for you');
       return connected ? tr('بانتظار موافقة الطرف الآخر', 'Waiting for the other side') : tr('جاهز للإرسال', 'Ready to send');
     case 'queued': return tr('في الدور', 'Queued');
@@ -595,7 +652,9 @@ function describe(t: Transfer, connected: boolean): string {
     case 'done': return incoming ? tr('اكتمل الاستلام', 'Received') : tr('وصل إلى الطرف الآخر', 'Delivered');
     case 'declined': return incoming ? tr('رفضته', 'You declined') : tr('رفضه الطرف الآخر', 'Declined by the other side');
     case 'cancelled': return tr('أُلغي', 'Cancelled');
-    case 'failed': return incoming ? tr('لم يكتمل. اطلب إرساله من جديد', 'Incomplete. Ask for it again')
+    case 'failed':
+      if (t.reason === 'space') return tr('لا توجد مساحة كافية على هذا الجهاز', 'Not enough space on this device');
+      return incoming ? tr('لم يكتمل. اطلب إرساله من جديد', 'Incomplete. Ask for it again')
       : tr('تعذّرت قراءة الملف. أضفه من جديد', 'The file could not be read. Add it again');
   }
 }

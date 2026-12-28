@@ -18,8 +18,12 @@ QR code, the other opens it. No install, no account.
 - **Saved devices** connect with one tap. Both sides agree to save each other and
   share a secret that stays on the two devices. Wasl has to be open on both.
 - **Consent.** Nothing is sent until the receiver accepts. Two devices per link.
-- **Resume.** If the connection drops while both pages stay open, transfers
-  continue from the last byte received.
+- **Resume.** Received files over 1 MB are written to the browser's private storage
+  as they arrive. A transfer continues after a lost connection, after the receiver
+  closed the page, or when the sender picks the same file again. What is left there
+  is deleted after a week, or an hour after saving.
+- **Speed.** Bytes travel over eight parallel connections, because a single WebRTC
+  channel is slow on distant or lossy networks.
 - **Texts and links** go the same way and arrive without a prompt.
 - **More to send:** folders (as a zip, up to 4 GB), camera photos and voice notes,
   with an option to shrink photos.
@@ -30,11 +34,11 @@ QR code, the other opens it. No install, no account.
 
 ## Limits
 
-- Both pages must stay open until the transfer finishes.
+- Bytes only move while both pages are open.
 - Some networks block direct connections. Those need a TURN server, which relays
   the (still encrypted) traffic; set it in `ICE_SERVERS`.
-- Received files are held by the browser until saved, so very large files depend
-  on the device's free memory and storage.
+- Saving a received file copies it, so for a moment it takes twice its size. In
+  private windows without storage, files have to fit in memory (up to 1 GB).
 - It does not yet talk to the Wasl Android and Windows apps.
 
 ## Run

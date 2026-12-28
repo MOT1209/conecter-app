@@ -255,8 +255,62 @@ assert z.read('رحلة/اقرأ.txt').decode() == 'مرحبا'`, await (await z
   await rows(a, 'done').filter({ hasText: 'بعد' }).waitFor();
   console.log('ok - reconnects after a reload');
 
+  // The receiver closes the page halfway: it continues without asking again.
+  const input = page => page.locator('input[type=file][multiple]:not([webkitdirectory])').first();
+  const long = { name: 'طويل.bin', mimeType: 'application/octet-stream', buffer: video };
+  const halfway = page => page.waitForFunction(() => {
+    const bar = document.querySelector('.row[data-status=active] progress');
+    return bar && bar.value > bar.max * 0.2 && bar.value < bar.max * 0.9;
+  }, null, { polling: 5 });
+  const savedAs = async (page, row) => {
+    const file = page.waitForEvent('download');
+    await page.evaluate(() => { window.shareFails = true; });
+    await row.getByRole('button', { name: 'حفظ' }).click();
+    return sha(await readFile(await (await file).path()));
+  };
+  await input(a).setInputFiles(long);
+  await rows(b, 'offered').getByRole('button', { name: 'قبول' }).click();
+  await halfway(b);
+  await b.waitForTimeout(0);
+  await b.goto('about:blank');
+  await b.goto(link);
+  const back = rows(b, 'done').filter({ hasText: 'طويل' });
+  await back.waitFor();
+  assert.equal(await savedAs(b, back), sha(video), 'resumed content differs');
+  console.log('ok - continues after the receiver closed the page');
+
+  // The sender closes the page: picking the same file again continues it.
+  const long2 = { ...long, name: 'ثانٍ.bin', buffer: Buffer.from(video).reverse() };
+  await input(a).setInputFiles(long2);
+  await rows(b, 'offered').getByRole('button', { name: 'قبول' }).click();
+  await halfway(b);
+  await a.goto('about:blank');
+  await b.getByText('سيُستأنف').waitFor();
+  await b.waitForTimeout(1000); // what arrived is recorded twice a second
+  await b.goto('about:blank');
+  await b.goto(BASE);
+  await b.locator('[data-kept=partial]').filter({ hasText: 'ثانٍ' }).waitFor();
+  await fits(b);
+  await shot(b, '17-kept');
+  await b.goto('about:blank');
+  await a.goto(link);
+  await b.goto(link);
+  await a.getByText('الجهازان متصلان').waitFor();
+  await input(a).setInputFiles(long2);
+  await rows(b, 'offered').getByText('سابقًا').waitFor();
+  await shot(b, '18-continue');
+  await rows(b, 'offered').getByRole('button', { name: 'قبول' }).click();
+  await rows(b, 'done').filter({ hasText: 'ثانٍ' }).waitFor();
+  // Closed before saving: the file is still there.
+  await b.goto('about:blank');
+  await b.goto(BASE);
+  const unsaved = b.locator('[data-kept=done]').filter({ hasText: 'ثانٍ' });
+  assert.equal(await savedAs(b, unsaved), sha(long2.buffer), 'kept content differs');
+  assert.equal(await b.locator('[data-kept]').filter({ hasText: 'طويل' }).count(), 0, 'saved files are not offered again');
+  console.log('ok - continues after the sender closed the page');
+
   await b.close();
-  await a.getByText('افتح هذا الرابط على الجهاز الآخر').waitFor();
+  await a.getByText('في انتظار الجهاز الآخر').waitFor();
   console.log('ok - notices the other side leaving');
 
   for (const page of [a, c, d, s]) await fits(page);
