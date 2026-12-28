@@ -1,6 +1,7 @@
 import type { Server } from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { handleCode } from './codes.ts';
+import { handleLobby } from './lobby.ts';
 import { handlePresence } from './presence.ts';
 
 /**
@@ -33,6 +34,10 @@ export function attachSignaling(server: Server, { pingMs = 15_000 } = {}) {
     if (pathname === '/code') { handleCode(socket, request, params); return; }
     if (pathname === '/presence' && /^[\w-]{8,64}$/.test(params.get('client') ?? '')) {
       handlePresence(socket, params.get('client')!);
+      return;
+    }
+    if (pathname === '/lobby' && /^[0-9a-f]{32}$/.test(params.get('room') ?? '')) {
+      handleLobby(socket, params.get('room')!);
       return;
     }
     if (pathname !== '/signal') { socket.close(4000, 'bad request'); return; }

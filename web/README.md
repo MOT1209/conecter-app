@@ -17,7 +17,12 @@ QR code, the other opens it. No install, no account.
   with a link, you trust the server not to tamper with that exchange.
 - **Saved devices** connect with one tap. Both sides agree to save each other and
   share a secret that stays on the two devices. Wasl has to be open on both.
-- **Consent.** Nothing is sent until the receiver accepts. Two devices per link.
+- **Several devices.** A group link lets up to eight devices connect to the sender,
+  who sends each its own copy, sharing the upload speed. Each connection has its own
+  secret derived from the link, so anyone holding the link is trusted. Members do
+  not see each other.
+- **Consent.** Nothing is sent until the receiver accepts. Other links connect
+  exactly two devices.
 - **Resume.** Received files over 1 MB are written to the browser's private storage
   as they arrive. A transfer continues after a lost connection, after the receiver
   closed the page, or when the sender picks the same file again. What is left there

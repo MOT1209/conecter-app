@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Check, Copy, Download, File as FileIcon, FileAudio, FileImage, FileVideo, MessageSquareText, Pencil, Plus, Send, Share2, Smartphone, Trash2, X } from 'lucide-react';
+import { Check, Copy, Pencil, Plus, Send, Share2, Smartphone, Trash2, Users } from 'lucide-react';
 import QRCode from 'qrcode';
 import { isSecret, newSecret } from './lib/room.ts';
 import { offerCode, parseCode, redeemCode, type JoinError, type Request } from './lib/code.ts';
@@ -7,7 +7,12 @@ import { lang, switchLang, tr } from './lib/i18n.ts';
 import { shrink } from './lib/shrink.ts';
 import { Sources } from './Sources.tsx';
 import { isFinished, type Transfer } from './lib/transfers.ts';
-import { cannotDownload, canShare, save, share, type Received } from './lib/save.ts';
+import { cannotDownload } from './lib/save.ts';
+import { GROUP_LANES, isGroup, newGroup } from './lib/group.ts';
+import { PAIR_LANES } from './lib/session.ts';
+import { GroupHost } from './GroupHost.tsx';
+import { Row, SaveButton, Size, TextRow, useCopied } from './Rows.tsx';
+import { useGroup, useMembership } from './useGroup.ts';
 import { useInstall } from './lib/install.ts';
 import { takeShared } from './lib/shared.ts';
 import type { PairState } from './lib/pairing.ts';
@@ -23,7 +28,7 @@ type Item = File | string;
 
 const secretFromUrl = () => {
   const hash = location.hash.slice(1);
-  return isSecret(hash) ? hash : null;
+  return isSecret(hash) || isGroup(hash) ? hash : null;
 };
 
 export function App() {
@@ -31,17 +36,24 @@ export function App() {
   const [invited, setInvited] = useState(secret !== null);
   const [devices, setDevices] = useState(loadDevices);
   const changeDevices = (next: Device[]) => { storeDevices(next); setDevices(next); };
-  const session = useSession(secret, device => changeDevices(withDevice(loadDevices(), device)));
+  // The tab that made a group link hosts it, also after a reload; others join.
+  const hosted = isGroup(secret) && sessionStorage.getItem('wasl-host') === secret ? secret : null;
+  const joined = isGroup(secret) && !hosted ? secret : null;
+  const membership = useMembership(joined);
+  const hosting = useGroup(hosted);
+  const session = useSession(isGroup(secret) ? membership.secret : secret, joined ? GROUP_LANES : PAIR_LANES, device => changeDevices(withDevice(loadDevices(), device)));
   const { state, transfers, add } = session;
   const connected = state === 'connected';
-  const busy = transfers.some(t => t.status === 'active' || t.status === 'queued');
-  useWakeLock(connected);
+  const busy = transfers.some(t => t.status === 'active' || t.status === 'queued') || !!hosting.group.current?.busy();
+  useWakeLock(connected || hosted !== null);
 
   const saved = devices.find(d => d.secret === secret);
   /** We tapped a saved device and it has not answered yet. */
   const [calling, setCalling] = useState(false);
   useEffect(() => { if (connected) setCalling(false); }, [connected]);
-  const presence = usePresence(devices, calling ? secret : null, !connected);
+  const presence = usePresence(devices, hosted
+    ? hosting.members.filter(m => m.secret && m.state !== 'connected').map(m => m.secret!)
+    : calling && secret ? [secret] : [], !connected);
   const open = (device: Device, call: boolean) => {
     if (secret) session.carry();
     history.replaceState(null, '', '/');
@@ -86,11 +98,21 @@ export function App() {
 
   const start = async (items: Item[]) => {
     const small = localStorage.getItem('wasl-shrink') === '1';
-    add(small ? await Promise.all(items.map(i => (typeof i === 'string' ? i : shrink(i)))) : items);
+    const ready = small ? await Promise.all(items.map(i => (typeof i === 'string' ? i : shrink(i)))) : items;
+    if (hosted) { hosting.add(ready); return; }
+    add(ready);
     if (secret) return;
     const created = newSecret();
     history.replaceState(null, '', `#${created}`);
     setInvited(false);
+    setSecret(created);
+  };
+  /** Turn the invitation into one for several devices. */
+  const widen = () => {
+    const created = newGroup();
+    hosting.add(session.unsent());
+    sessionStorage.setItem('wasl-host', created);
+    history.replaceState(null, '', `#${created}`);
     setSecret(created);
   };
   // Opened from another app's share menu.
@@ -98,8 +120,9 @@ export function App() {
     takeShared().then(items => { if (items.length) return start(items); }).catch(console.error);
   }, []);
   const leave = () => {
-    if (transfers.some(t => !isFinished(t)) && !confirm(tr('هناك ملفات لم يكتمل نقلها. هل تريد إنهاء الاتصال؟', 'Some items have not finished. End the connection?'))) return;
+    if ((transfers.some(t => !isFinished(t)) || hosting.group.current?.busy()) && !confirm(tr('هناك ملفات لم يكتمل نقلها. هل تريد إنهاء الاتصال؟', 'Some items have not finished. End the connection?'))) return;
     history.replaceState(null, '', location.pathname);
+    sessionStorage.removeItem('wasl-host');
     left.current = secret; // or its unanswered call would pull us right back
     setCalling(false);
     setSecret(null);
@@ -108,7 +131,7 @@ export function App() {
   return (
     <DropArea onFiles={start}>
       <header className="top">
-        <Wordmark state={secret ? state : null} />
+        <Wordmark state={!secret ? null : hosted ? (hosting.members.some(m => m.state === 'connected') ? 'connected' : 'waiting') : state} />
         {secret && <button className="btn quiet" onClick={leave}>{tr('إنهاء الاتصال', 'End')}</button>}
       </header>
       <main>
@@ -120,6 +143,22 @@ export function App() {
         )}
         {!secret ? (
           <Home onFiles={start} devices={devices} presence={presence} onOpen={device => open(device, true)} onChange={changeDevices} />
+        ) : hosted ? (
+          <GroupHost members={hosting.members} items={hosting.items} group={hosting.group.current}
+            invite={
+              <>
+                <section className="panel invite">
+                  <h2>{tr('شارك هذا الرابط مع كل من تريد', 'Share this link with everyone you want')}</h2>
+                  <p>{tr('كل من يفتحه يتصل بجهازك، حتى 8 أجهزة. أبقِ هذه الصفحة مفتوحة.', 'Whoever opens it connects to this device, up to 8 devices. Keep this page open.')}</p>
+                  <Invite secret={hosted} />
+                </section>
+                {devices.some(d => !hosting.members.some(m => m.secret === d.secret)) && (
+                  <Devices devices={devices.filter(d => !hosting.members.some(m => m.secret === d.secret))} presence={presence}
+                    onOpen={device => hosting.group.current?.invite(device)} title={tr('أو أضف أجهزتك المحفوظة', 'Or add your saved devices')} />
+                )}
+              </>
+            }
+            add={<Adding onFiles={start} first={hosting.items.length === 0} />} />
         ) : (
           <>
             {connected
@@ -130,10 +169,12 @@ export function App() {
                     {saved ? tr('أبقِ هذه الصفحة مفتوحة حتى ينتهي النقل.', 'Keep this page open until the transfer finishes.')
                       : tr('الجهازان متصلان. أبقِ هذه الصفحة مفتوحة حتى ينتهي النقل.', 'Connected. Keep this page open until the transfer finishes.')}
                   </p>
-                  {!saved && <SaveDevice state={session.pairState} ask={session.askToSave} answer={session.answerSave} />}
+                  {!saved && !joined && <SaveDevice state={session.pairState} ask={session.askToSave} answer={session.answerSave} />}
                 </>
               )
+              : joined && (membership.full || !['failed', 'full', 'offline', 'linking'].includes(state)) ? <WaitForHost full={membership.full} />
               : <Connect secret={secret} state={state} invited={invited} retry={session.retry} saved={saved}>
+                  <button className="btn several" onClick={widen}><Users /> {tr('إرسال إلى أكثر من جهاز', 'Send to several devices')}</button>
                   {devices.length > 0 && (
                     <Devices devices={devices} presence={presence} onOpen={device => open(device, true)}
                       title={tr('أو أرسل إلى جهاز محفوظ', 'Or send to a saved device')} />
@@ -435,6 +476,17 @@ function Connect({ secret, state, invited, retry, saved, children }: {
   );
 }
 
+/** Opened a group link, and the sender is not there yet. */
+function WaitForHost({ full }: { full: boolean }) {
+  return (
+    <section className="panel" role="status">
+      <h2>{full ? tr('اكتمل عدد الأجهزة', 'No more devices fit') : tr('في انتظار المرسل', 'Waiting for the sender')}</h2>
+      <p>{full ? tr('اطلب من المرسل إزالة جهاز، ثم افتح الرابط من جديد.', 'Ask the sender to remove a device, then open the link again.')
+        : tr('أبقِ هذه الصفحة مفتوحة، وسيتصل الجهازان عندما تكون صفحة المرسل مفتوحة.', 'Keep this page open. You connect once the sender’s page is open.')}</p>
+    </section>
+  );
+}
+
 function Code({ secret }: { secret: string }) {
   const [code, setCode] = useState<string | null>(null);
   const [request, setRequest] = useState<Request | null>(null);
@@ -514,13 +566,21 @@ function TransferList({ transfers, accept, cancel, connected, onFiles }: {
         ))}
       </ul>
       {transfers.length === 0 && <p className="note">{tr('لا يوجد شيء بعد. أضف ملفات أو اكتب نصًا، أو انتظر ما يرسله الطرف الآخر.', 'Nothing here yet. Add files, type a text, or wait for the other side.')}</p>}
-      <PickFiles className={`btn add ${transfers.length === 0 ? 'primary big' : ''}`} onFiles={onFiles}>
+      <Adding onFiles={onFiles} first={transfers.length === 0} />
+    </section>
+  );
+}
+
+function Adding({ onFiles, first }: { onFiles: (files: Item[]) => void; first: boolean }) {
+  return (
+    <>
+      <PickFiles className={`btn add ${first ? 'primary big' : ''}`} onFiles={onFiles}>
         <Plus /> {tr('إضافة ملفات', 'Add files')}
       </PickFiles>
       <Sources onFiles={onFiles} />
       <ShrinkOption />
       <Composer onSend={text => onFiles([text])} />
-    </section>
+    </>
   );
 }
 
@@ -537,154 +597,8 @@ function ShrinkOption() {
   );
 }
 
-function TextRow({ t, text, connected, cancel }: {
-  t: Transfer; text: string; connected: boolean; cancel: (key: string) => void;
-}) {
-  const [copied, setCopied] = useCopied();
-  const incoming = t.direction === 'in';
-  const status = incoming ? tr('نص من الطرف الآخر', 'Text from the other side')
-    : t.status === 'offered' ? (connected ? tr('جارٍ الإرسال', 'Sending') : tr('جاهز للإرسال', 'Ready to send')) : describe(t, connected);
-  return (
-    <li className={`row ${t.status}`} data-status={t.status} data-direction={t.direction}>
-      <span className="preview glyph"><MessageSquareText /></span>
-      <div className="about">
-        <p className="text" dir="auto">{text}</p>
-        <span className="meta">{status}</span>
-      </div>
-      <div className="tools">
-        {incoming && /^https?:\/\/\S+$/i.test(text) && (
-          <a className="btn" href={text} target="_blank" rel="noopener noreferrer">{tr('فتح الرابط', 'Open link')}</a>
-        )}
-        {incoming && (
-          <button className="btn primary" onClick={() => navigator.clipboard.writeText(text).then(setCopied)}>
-            {copied ? <><Check /> {tr('نُسخ', 'Copied')}</> : <><Copy /> {tr('نسخ', 'Copy')}</>}
-          </button>
-        )}
-        {!isFinished(t) && (
-          <button className="btn icon" onClick={() => cancel(t.key)} aria-label={tr('إلغاء النص', 'Cancel text')}><X /></button>
-        )}
-      </div>
-    </li>
-  );
-}
-
-/** True for two seconds after the second value is called. */
-function useCopied(): [boolean, () => void] {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 2000);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  return [copied, () => setCopied(true)];
-}
-
-function Row({ t, connected, accept, cancel }: {
-  t: Transfer; connected: boolean; accept: (key: string) => void; cancel: (key: string) => void;
-}) {
-  const incoming = t.direction === 'in';
-  const moving = t.status === 'active' || t.status === 'paused';
-  const percent = t.size ? Math.floor((t.bytes / t.size) * 100) : 0;
-  return (
-    <li className={`row ${t.status}`} data-status={t.status} data-direction={t.direction}>
-      <Preview t={t} />
-      <div className="about">
-        <bdi className="name">{t.name}</bdi>
-        <span className="meta">{describe(t, connected)} · <Size bytes={t.size} /></span>
-        {moving && (
-          <>
-            <progress max={t.size} value={t.bytes} aria-label={`${tr('تقدم', 'Progress of')} ${t.name}`} />
-            <span className="meta">
-              <bdi>{percent}%</bdi>
-              {t.speed > 0 && <> · <Size bytes={t.speed} />{tr('/ث', '/s')}{remaining(t)}</>}
-            </span>
-          </>
-        )}
-      </div>
-      <div className="tools">
-        {incoming && t.status === 'offered' && connected && (
-          <button className="btn primary" onClick={() => accept(t.key)}>{tr('قبول', 'Accept')}</button>
-        )}
-        {t.blob && canShare(t) && (
-          <button className="btn icon" onClick={() => share([t])} aria-label={`${tr('مشاركة', 'Share')} ${t.name}`}><Share2 /></button>
-        )}
-        {t.blob && <SaveButton className="btn primary" transfers={[t]}>{tr('حفظ', 'Save')}</SaveButton>}
-        {!isFinished(t) && (
-          <button className="btn icon" onClick={() => cancel(t.key)}
-            aria-label={incoming && t.status === 'offered' ? `${tr('رفض', 'Decline')} ${t.name}` : `${tr('إلغاء', 'Cancel')} ${t.name}`}>
-            <X />
-          </button>
-        )}
-      </div>
-    </li>
-  );
-}
-
-function SaveButton({ transfers, className, children }: {
-  transfers: Received[]; className: string; children: ReactNode;
-}) {
-  const [started, setStarted] = useState(false);
-  useEffect(() => {
-    if (!started) return;
-    const timer = setTimeout(() => setStarted(false), 3000);
-    return () => clearTimeout(timer);
-  }, [started]);
-  return (
-    <button className={className} onClick={async () => setStarted(await save(transfers) === 'downloading')}>
-      {started ? <><Check /> {tr('في التنزيلات', 'In Downloads')}</> : <><Download /> {children}</>}
-    </button>
-  );
-}
-
-function describe(t: Transfer, connected: boolean): string {
-  const incoming = t.direction === 'in';
-  switch (t.status) {
-    case 'offered':
-      if (incoming && t.bytes > 0) {
-        const percent = Math.floor((t.bytes / t.size) * 100);
-        return tr(`وصل منه ${percent}٪ سابقًا. اقبله ليكمل`, `${percent}% already here. Accept to continue`);
-      }
-      if (incoming) return tr('بانتظار موافقتك', 'Waiting for you');
-      return connected ? tr('بانتظار موافقة الطرف الآخر', 'Waiting for the other side') : tr('جاهز للإرسال', 'Ready to send');
-    case 'queued': return tr('في الدور', 'Queued');
-    case 'active': return incoming ? tr('جارٍ الاستلام', 'Receiving') : tr('جارٍ الإرسال', 'Sending');
-    case 'paused': return tr('انقطع الاتصال، وسيُستأنف عند عودته', 'Connection lost. Resumes when it returns');
-    case 'done': return incoming ? tr('اكتمل الاستلام', 'Received') : tr('وصل إلى الطرف الآخر', 'Delivered');
-    case 'declined': return incoming ? tr('رفضته', 'You declined') : tr('رفضه الطرف الآخر', 'Declined by the other side');
-    case 'cancelled': return tr('أُلغي', 'Cancelled');
-    case 'failed':
-      if (t.reason === 'space') return tr('لا توجد مساحة كافية على هذا الجهاز', 'Not enough space on this device');
-      return incoming ? tr('لم يكتمل. اطلب إرساله من جديد', 'Incomplete. Ask for it again')
-      : tr('تعذّرت قراءة الملف. أضفه من جديد', 'The file could not be read. Add it again');
-  }
-}
-
 const countFiles = (n: number) =>
   tr(n === 2 ? 'ملفان' : n <= 10 ? `${n} ملفات` : `${n} ملفًا`, `${n} files`);
-
-function remaining(t: Transfer): string {
-  const seconds = (t.size - t.bytes) / t.speed;
-  if (seconds < 60) return tr(' · أقل من دقيقة', ' · under a minute');
-  const minutes = Math.round(seconds / 60);
-  const hours = Math.round(minutes / 60);
-  return minutes < 60 ? tr(` · نحو ${minutes} د`, ` · about ${minutes} min`) : tr(` · نحو ${hours} س`, ` · about ${hours} h`);
-}
-
-function Preview({ t }: { t: Transfer }) {
-  const kind = t.type.split('/')[0];
-  if (t.url && kind === 'image') return <img className="preview" src={t.url} alt="" />;
-  if (t.url && kind === 'video') return <video className="preview wide" src={t.url} controls playsInline preload="metadata" />;
-  if (t.url && kind === 'audio') return <audio className="preview wide" src={t.url} controls preload="metadata" />;
-  const Icon = kind === 'image' ? FileImage : kind === 'video' ? FileVideo : kind === 'audio' ? FileAudio : FileIcon;
-  return <span className="preview glyph"><Icon /></span>;
-}
-
-function Size({ bytes }: { bytes: number }) {
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const power = bytes < 1 ? 0 : Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  const value = bytes / 1024 ** power;
-  return <bdi dir="ltr">{value >= 100 || power === 0 ? Math.round(value) : value.toFixed(1)} {units[power]}</bdi>;
-}
 
 function PickFiles({ onFiles, className, children }: {
   onFiles: (files: Item[]) => void; className: string; children: ReactNode;

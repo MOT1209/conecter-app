@@ -117,7 +117,8 @@ export class Transfers {
     this.onChange();
   }
 
-  add(items: Iterable<File | string>) {
+  /** Returns the key of each. */
+  add(items: Iterable<File | string>): string[] {
     const added = [...items].map(item => {
       const id = this.nextId++;
       const base = { key: `out:${id}`, id, direction: 'out', bytes: 0, speed: 0, status: 'offered', todo: [] as Run[] } as const;
@@ -132,6 +133,7 @@ export class Transfers {
     });
     void this.offer(added);
     this.onChange();
+    return added.map(t => t.key);
   }
 
   /** What the other side has not received yet, to send it elsewhere. */

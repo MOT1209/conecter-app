@@ -45,6 +45,7 @@ export class Link {
   private closed = false;
   private readonly room: Room;
   private readonly iceServers: RTCIceServer[];
+  private readonly laneCount: number;
   private readonly events: {
     state(state: LinkState): void;
     open(channel: RTCDataChannel, lanes: () => RTCDataChannel[]): void;
@@ -52,9 +53,10 @@ export class Link {
     message(data: string | ArrayBuffer): void;
   };
 
-  constructor(room: Room, iceServers: RTCIceServer[], events: Link['events']) {
+  constructor(room: Room, iceServers: RTCIceServer[], laneCount: number, events: Link['events']) {
     this.room = room;
     this.iceServers = iceServers;
+    this.laneCount = laneCount;
     this.events = events;
     this.connectSocket();
     document.addEventListener('visibilitychange', this.wake);
@@ -180,7 +182,7 @@ export class Link {
       this.attempts = 0;
       this.channel = channel;
       this.report();
-      const lanes = new Lanes(channel, this.iceServers, this.me > remote, data => {
+      const lanes = new Lanes(this.laneCount, channel, this.iceServers, this.me > remote, data => {
         if (this.channel === channel) this.events.message(data);
       });
       this.lanes = lanes;
