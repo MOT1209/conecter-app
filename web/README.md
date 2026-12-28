@@ -11,10 +11,17 @@ QR code, the other opens it. No install, no account.
 - **The link is the key.** Its `#fragment` holds a random 128-bit secret that
   browsers never send to a server. The introduction messages are encrypted with
   a key derived from it, so the server cannot insert itself in between.
+- **A four-digit code** can replace the link. It only lets a device ask to connect:
+  it works once, for ten minutes, guessing is limited, and the person showing it
+  must approve. The secret is then passed on encrypted (ECDH), but here, unlike
+  with a link, you trust the server not to tamper with that exchange.
 - **Consent.** Nothing is sent until the receiver accepts. Two devices per link.
 - **Resume.** If the connection drops while both pages stay open, transfers
   continue from the last byte received.
 - **Texts and links** go the same way and arrive without a prompt.
+- **More to send:** folders (as a zip, up to 4 GB), camera photos and voice notes,
+  with an option to shrink photos.
+- **Arabic and English,** following the browser's language.
 - **On the home screen.** The site installs like an app. On Android it then
   appears in the share menu of the gallery and other apps; iPhone does not let
   web apps do that.

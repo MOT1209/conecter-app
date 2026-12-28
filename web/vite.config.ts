@@ -7,6 +7,7 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/signal': { target: 'ws://localhost:8080', ws: true },
+      '/code': { target: 'ws://localhost:8080', ws: true },
       '/config.json': 'http://localhost:8080',
     },
   },

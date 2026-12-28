@@ -12,10 +12,11 @@ export interface Room {
 const toBase64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const fromBase64 = (text: string) => Uint8Array.from(atob(text), c => c.charCodeAt(0));
 
-export function newSecret(): string {
-  return toBase64(crypto.getRandomValues(new Uint8Array(16)))
-    .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-}
+/** 16 bytes as they appear in a link. */
+export const encodeSecret = (bytes: Uint8Array) =>
+  toBase64(bytes).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+
+export const newSecret = () => encodeSecret(crypto.getRandomValues(new Uint8Array(16)));
 
 export const isSecret = (text: string) => /^[\w-]{22}$/.test(text);
 

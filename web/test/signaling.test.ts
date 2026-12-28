@@ -12,8 +12,10 @@ await once(http.listen(0), 'listening');
 const { port } = http.address() as AddressInfo;
 after(() => { wss.clients.forEach(c => c.terminate()); wss.close(); http.close(); });
 
-function join(room: string, client: string) {
-  const socket = new WebSocket(`ws://localhost:${port}/signal?room=${room}&client=${client}`);
+const join = (room: string, client: string) => open(`/signal?room=${room}&client=${client}`);
+
+function open(path: string) {
+  const socket = new WebSocket(`ws://localhost:${port}${path}`);
   const queue: any[] = [];
   let wake = () => {};
   socket.on('message', raw => { queue.push(JSON.parse(raw.toString())); wake(); });
@@ -50,4 +52,35 @@ test('the same tab returning replaces its old socket', async () => {
 
 test('rejects malformed rooms', async () => {
   assert.equal(await closeCode(join('nope', 'client-a').socket), 4000);
+});
+
+test('a code passes one request and one answer, and works once', async () => {
+  const host = open('/code');
+  const { code } = await host.next();
+  assert.match(code, /^\d{4}$/);
+  const guest = open(`/code?join=${code}`);
+  await once(guest.socket, 'open');
+  guest.socket.send('"key"');
+  assert.deepEqual(await host.next(), { type: 'request', data: '"key"' });
+  assert.equal(await closeCode(open(`/code?join=${code}`).socket), 4004);
+  host.socket.send('"answer"');
+  assert.equal(await guest.next(), 'answer');
+});
+
+test('declining a code tells the other device', async () => {
+  const host = open('/code');
+  const { code } = await host.next();
+  const guest = open(`/code?join=${code}`);
+  await once(guest.socket, 'open');
+  guest.socket.send('"key"');
+  await host.next();
+  host.socket.close();
+  assert.equal(await closeCode(guest.socket), 4006);
+});
+
+test('guessing codes is cut off', async () => {
+  for (let i = 0; i < 12; i++) await closeCode(open('/code?join=none').socket);
+  const host = open('/code');
+  const { code } = await host.next();
+  assert.equal(await closeCode(open(`/code?join=${code}`).socket), 4005);
 });
