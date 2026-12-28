@@ -3,8 +3,8 @@ import type { Presence } from '../server/presence.ts';
 import { deviceId, type Device } from './lib/devices.ts';
 import { openRoom } from './lib/room.ts';
 
-/** Presence of each saved device, by its secret. `calling` is the one we call. */
-export function usePresence(devices: Device[], calling: string | null, active: boolean) {
+/** Presence of each saved device, by its secret. `calling` are the ones we call. */
+export function usePresence(devices: Device[], calling: string[], active: boolean) {
   const [states, setStates] = useState<Record<string, Presence>>({});
   const socket = useRef<WebSocket | null>(null);
   const announce = useRef(() => {});
@@ -25,13 +25,13 @@ export function usePresence(devices: Device[], calling: string | null, active: b
           if (secret) setStates(all => (all[secret] === state ? all : { ...all, [secret]: state }));
         };
         ws.send(JSON.stringify({
-          ids: [...secrets.keys()], calling: pairs.find(([, secret]) => secret === calling)?.[0] ?? null,
+          ids: [...secrets.keys()], calling: pairs.filter(([, secret]) => calling.includes(secret)).map(([id]) => id),
         }));
       };
       announce.current();
     });
     return () => { stale = true; };
-  }, [devices, calling]);
+  }, [devices, calling.join()]);
 
   const wanted = active && devices.length > 0;
   useEffect(() => {

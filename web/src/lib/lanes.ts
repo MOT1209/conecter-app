@@ -4,9 +4,9 @@
  * packet halves its speed; several share the work and fill the line.
  *
  * They are set up over the main channel, so they need nothing from the server.
+ * The sides may want different numbers; the smaller one counts.
  * One failing is harmless: the receiver asks again for what it did not get.
  */
-const LANES = 8;
 
 type Message = { t: 'lane'; n: number; description?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit };
 
@@ -14,9 +14,9 @@ export class Lanes {
   private readonly lanes: { pc: RTCPeerConnection; channel: RTCDataChannel; work: Promise<void> }[];
   private readonly main: RTCDataChannel;
 
-  constructor(main: RTCDataChannel, iceServers: RTCIceServer[], offerer: boolean, message: (data: ArrayBuffer) => void) {
+  constructor(count: number, main: RTCDataChannel, iceServers: RTCIceServer[], offerer: boolean, message: (data: ArrayBuffer) => void) {
     this.main = main;
-    this.lanes = Array.from({ length: LANES }, (_, n) => {
+    this.lanes = Array.from({ length: count }, (_, n) => {
       const pc = new RTCPeerConnection({ iceServers });
       const channel = pc.createDataChannel('bytes', { negotiated: true, id: 0 });
       channel.binaryType = 'arraybuffer';

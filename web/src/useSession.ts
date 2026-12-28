@@ -1,91 +1,61 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, type LinkState } from './lib/link.ts';
-import { openRoom } from './lib/room.ts';
+import type { LinkState } from './lib/link.ts';
 import type { Device } from './lib/devices.ts';
-import { Pairing, type PairState } from './lib/pairing.ts';
-import { disk, loadKept } from './lib/disk.ts';
-import { Transfers, type Transfer } from './lib/transfers.ts';
+import type { PairState } from './lib/pairing.ts';
+import { Session } from './lib/session.ts';
+import type { Transfer } from './lib/transfers.ts';
 
 /** Connects to the room behind `secret` and exposes its live state. */
-export function useSession(secret: string | null, onSaved: (device: Device) => void) {
+export function useSession(secret: string | null, lanes: number, onSaved: (device: Device) => void) {
   const [state, setState] = useState<LinkState>('joining');
   const [transfers, setTransfers] = useState<Transfer[]>([]);
   const [pairState, setPairState] = useState<PairState>('idle');
-  const pairing = useRef<Pairing | null>(null);
   const saved = useRef(onSaved);
   saved.current = onSaved;
-  const store = useRef<Transfers | null>(null);
-  const link = useRef<Link | null>(null);
+  const session = useRef<Session | null>(null);
   /** Chosen before the room exists. */
   const early = useRef<(File | string)[]>([]);
 
   useEffect(() => {
     if (!secret) return;
-    let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // Progress changes thousands of times a second; the screen needs ten.
-    const refresh = () => {
-      timer ??= setTimeout(() => { timer = undefined; setTransfers(current.list()); }, 100);
-    };
-    const current = new Transfers(refresh, disk);
-    store.current = current;
-    current.add(early.current.splice(0));
-    const pair = new Pairing(setPairState, device => saved.current(device));
-    pairing.current = pair;
-    setState('joining');
-
-    void (async () => {
-      const [room, config] = await Promise.all([
-        openRoom(secret),
-        fetch('/config.json').then(r => r.json()),
-        loadKept(),
-      ]);
-      if (cancelled) return;
-      link.current = new Link(room, config.iceServers, {
-        state: setState,
-        open: (channel, lanes) => {
-          current.attach(channel, lanes);
-          pair.attach(data => { if (channel.readyState === 'open') channel.send(data); });
-        },
-        lost: () => {
-          current.detach();
-          pair.attach(null);
-        },
-        message: data => { if (!pair.receive(data)) current.receive(data); },
-      });
-    })().catch(error => {
-      console.error('[session]', error);
-      if (!cancelled) setState('failed');
+    const current = new Session(secret, lanes, {
+      state: setState,
+      // Progress changes thousands of times a second; the screen needs ten.
+      changed: () => {
+        timer ??= setTimeout(() => { timer = undefined; setTransfers(current.transfers.list()); }, 100);
+      },
+      pairing: setPairState,
+      saved: device => saved.current(device),
     });
-
+    session.current = current;
+    current.transfers.add(early.current.splice(0));
+    setState('joining');
     return () => {
-      cancelled = true;
       clearTimeout(timer);
-      link.current?.close();
-      link.current = null;
-      store.current = null;
-      pairing.current = null;
-      current.dispose();
+      current.close();
+      session.current = null;
       setTransfers([]);
       setState('joining');
     };
-  }, [secret]);
+  }, [secret, lanes]);
 
   return {
     state,
     transfers,
     add: useCallback((items: (File | string)[]) => {
-      if (store.current) store.current.add(items);
+      if (session.current) session.current.transfers.add(items);
       else early.current.push(...items);
     }, []),
     pairState,
-    askToSave: useCallback(() => pairing.current?.ask(), []),
-    answerSave: useCallback((yes: boolean) => pairing.current?.answer(yes), []),
+    askToSave: useCallback(() => session.current?.pairing?.ask(), []),
+    answerSave: useCallback((yes: boolean) => session.current?.pairing?.answer(yes), []),
+    unsent: useCallback(() => session.current?.transfers.unsent() ?? [], []),
     /** Take what is not sent yet along to the next secret. */
-    carry: useCallback(() => { early.current.push(...store.current?.unsent() ?? []); }, []),
-    accept: useCallback((key: string) => store.current?.accept(key), []),
-    cancel: useCallback((key: string) => store.current?.cancel(key), []),
-    retry: useCallback(() => (link.current ? link.current.retry() : location.reload()), []),
+    carry: useCallback(() => { early.current.push(...session.current?.transfers.unsent() ?? []); }, []),
+    accept: useCallback((key: string) => session.current?.transfers.accept(key), []),
+    cancel: useCallback((key: string) => session.current?.transfers.cancel(key), []),
+    retry: useCallback(() => { if (!session.current?.retry()) location.reload(); }, []),
   };
 }
 
