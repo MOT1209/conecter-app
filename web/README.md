@@ -15,6 +15,8 @@ QR code, the other opens it. No install, no account.
   it works once, for ten minutes, guessing is limited, and the person showing it
   must approve. The secret is then passed on encrypted (ECDH), but here, unlike
   with a link, you trust the server not to tamper with that exchange.
+- **Saved devices** connect with one tap. Both sides agree to save each other and
+  share a secret that stays on the two devices. Wasl has to be open on both.
 - **Consent.** Nothing is sent until the receiver accepts. Two devices per link.
 - **Resume.** If the connection drops while both pages stay open, transfers
   continue from the last byte received.

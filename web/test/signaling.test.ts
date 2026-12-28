@@ -84,3 +84,19 @@ test('guessing codes is cut off', async () => {
   const { code } = await host.next();
   assert.equal(await closeCode(open(`/code?join=${code}`).socket), 4005);
 });
+
+test('presence shows saved devices to each other, not to other tabs of the same one', async () => {
+  const id = 'c'.repeat(32);
+  const watch = (device: string) => open(`/presence?client=${device}`);
+  const say = (w: ReturnType<typeof open>, calling: string | null) => w.socket.send(JSON.stringify({ ids: [id], calling }));
+  const a = watch('device-a'), sameA = watch('device-a'), b = watch('device-b');
+  await Promise.all([a, sameA, b].map(w => once(w.socket, 'open')));
+  say(a, null);
+  assert.deepEqual(await a.next(), { id, state: 'away' });
+  say(sameA, null);
+  assert.deepEqual([await a.next(), await sameA.next()], [{ id, state: 'away' }, { id, state: 'away' }]);
+  say(b, id);
+  assert.deepEqual([await a.next(), await b.next()], [{ id, state: 'calling' }, { id, state: 'here' }]);
+  b.socket.close();
+  assert.deepEqual(await a.next(), { id, state: 'away' });
+});

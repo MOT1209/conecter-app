@@ -173,6 +173,54 @@ assert z.read('رحلة/اقرأ.txt').decode() == 'مرحبا'`, await (await z
   }
   console.log('ok - joined by four digits after approval, in English');
 
+  // Saving each other, then connecting with one tap.
+  await d.getByRole('button', { name: 'Save this device' }).click();
+  await e.getByRole('button', { name: 'Not now' }).click();
+  await d.getByText('did not agree').waitFor();
+  await d.getByRole('button', { name: 'Save this device' }).click();
+  await shot(e, '14-save');
+  await e.getByRole('button', { name: 'Save device', exact: true }).click();
+  await d.getByText('Device saved.').waitFor();
+  await d.getByRole('button', { name: 'End', exact: true }).click();
+  await e.getByRole('button', { name: 'End', exact: true }).click();
+  await d.getByText('Ready now').waitFor();
+  await e.getByText('Ready now').waitFor();
+  await fits(d);
+  await shot(d, '15-devices');
+  await d.getByRole('button', { name: 'Connect to iPhone' }).click();
+  await d.getByText('Connected to iPhone').waitFor();
+  await e.getByText('Connected to Android phone').waitFor();
+  assert.ok(!d.url().includes('#'), 'a saved secret must not be in the address');
+  // Leaving must not pull anyone back in.
+  await e.getByRole('button', { name: 'End', exact: true }).click();
+  await d.getByText('Waiting for iPhone').waitFor();
+  await e.waitForTimeout(1000);
+  await e.getByText('Your devices').waitFor();
+  await d.getByRole('button', { name: 'End', exact: true }).click();
+
+  // Calling while the other side is closed, with files already picked.
+  await e.goto('about:blank');
+  await d.getByText('Wasl is not open there').waitFor();
+  await d.locator('input[type=file][multiple]:not([webkitdirectory])').first().setInputFiles({ name: 'later.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  await d.getByText('Or send to a saved device').waitFor();
+  await shot(d, '16-send-to');
+  await d.getByRole('button', { name: 'Connect to iPhone' }).click();
+  await d.getByText('Waiting for iPhone').waitFor();
+  assert.equal(await d.locator('.qr').count(), 0);
+  await e.goto(BASE);
+  await rows(e, 'offered').filter({ hasText: 'later.txt' }).getByRole('button', { name: 'Accept' }).click();
+  await rows(d, 'done').filter({ hasText: 'later.txt' }).waitFor();
+  await d.getByRole('button', { name: 'End', exact: true }).click();
+  await e.getByRole('button', { name: 'End', exact: true }).click();
+  await d.getByRole('button', { name: 'Edit' }).click();
+  d.once('dialog', dialog => dialog.accept('Mum'));
+  await d.getByRole('button', { name: 'Rename iPhone' }).click();
+  d.once('dialog', dialog => dialog.accept());
+  await d.getByRole('button', { name: 'Remove Mum' }).click();
+  await d.getByText('Your devices').waitFor({ state: 'detached' });
+  await e.getByText('Wasl is not open there').waitFor();
+  console.log('ok - saved devices');
+
   // What Android does when the user picks Wasl in the gallery's share menu.
   const s = await phone('Pixel 7');
   await s.goto(BASE);

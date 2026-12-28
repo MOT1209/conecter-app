@@ -1,6 +1,7 @@
 import type { Server } from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { handleCode } from './codes.ts';
+import { handlePresence } from './presence.ts';
 
 /**
  * Introduces two browsers to each other. It only ever sees a room id and opaque
@@ -30,6 +31,10 @@ export function attachSignaling(server: Server, { pingMs = 15_000 } = {}) {
     socket.on('pong', () => alive.add(socket));
     socket.on('error', () => socket.terminate());
     if (pathname === '/code') { handleCode(socket, request, params); return; }
+    if (pathname === '/presence' && /^[\w-]{8,64}$/.test(params.get('client') ?? '')) {
+      handlePresence(socket, params.get('client')!);
+      return;
+    }
     if (pathname !== '/signal') { socket.close(4000, 'bad request'); return; }
 
     const room = params.get('room') ?? '';

@@ -104,6 +104,11 @@ export class Transfers {
     this.onChange();
   }
 
+  /** What the other side has not received yet, to send it elsewhere. */
+  unsent(): (File | string)[] {
+    return [...this.out.values()].filter(t => !isFinished(t)).map(t => t.file ?? t.text!);
+  }
+
   accept(key: string) {
     const t = this.in.get(key);
     if (!t || t.status !== 'offered' || !this.channel) return;
