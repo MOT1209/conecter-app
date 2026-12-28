@@ -1,7 +1,7 @@
 import type { Transfer } from './transfers.ts';
 
 /** iPadOS calls itself a Mac, but no Mac has a touch screen. */
-const isAppleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent)
+export const isAppleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent)
   || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 
 /** Browsers built into other apps (QR scanners, chats) usually ignore downloads. */

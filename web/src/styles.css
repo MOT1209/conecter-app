@@ -61,9 +61,10 @@ body {
   border: 0; border-radius: 10px;
   background: var(--raised); color: var(--text);
   font-family: inherit; font-size: 15px; font-weight: 500; line-height: 1.2;
-  cursor: pointer; white-space: nowrap;
+  cursor: pointer; white-space: nowrap; text-decoration: none;
 }
 .btn:hover { background: var(--line); }
+.btn:disabled { opacity: .5; cursor: default; }
 .btn.primary { background: var(--primary); color: var(--on-primary); }
 .btn.primary:hover { background: color-mix(in srgb, var(--primary) 88%, var(--text)); }
 .btn.big { min-height: 56px; padding: 0 26px; font-size: 17px; font-weight: 700; }
@@ -82,7 +83,7 @@ h2 { font-size: 20px; font-weight: 700; line-height: 1.5; }
 
 .home { display: grid; gap: 32px; padding-top: 12px; }
 .home .note { max-width: 46ch; }
-@media (max-width: 480px) { .home .btn { flex: 1 1 100%; } }
+@media (max-width: 480px) { .home .actions .btn { flex: 1 1 100%; } }
 
 /* ── Connecting ── */
 .panel {
@@ -98,6 +99,17 @@ h2 { font-size: 20px; font-weight: 700; line-height: 1.5; }
   border: 1px solid var(--line); border-radius: 10px;
   font: 14px ui-monospace, monospace; text-overflow: ellipsis;
 }
+
+/* ── Text ── */
+.composer { display: flex; align-items: end; gap: 8px; }
+.composer textarea {
+  flex: 1; min-width: 0; min-height: 48px; max-height: 200px; padding: 10px 12px; resize: none;
+  field-sizing: content;
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--line); border-radius: 10px; font: inherit;
+}
+.composer .btn { min-height: 48px; }
+.text { overflow-wrap: anywhere; white-space: pre-wrap; max-height: 240px; overflow-y: auto; }
 
 /* ── Transfers ── */
 .transfers { display: grid; gap: 14px; }

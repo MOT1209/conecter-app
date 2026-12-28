@@ -88,6 +88,35 @@ try {
   assert.deepEqual(await a.evaluate(() => window.shared), [['رد.txt']]);
   console.log('ok - the other direction');
 
+  await b.getByLabel('نص للإرسال').fill('https://example.com/صفحة');
+  await b.getByRole('button', { name: 'إرسال' }).click();
+  await a.getByText('https://example.com/صفحة').waitFor();
+  await a.getByRole('link', { name: 'فتح الرابط' }).waitFor();
+  await shot(a, '7-text');
+  console.log('ok - text and links');
+
+  // What Android does when the user picks Wasl in the gallery's share menu.
+  const s = await phone('Pixel 7');
+  await s.goto(BASE);
+  await s.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+    const form = Object.assign(document.createElement('form'), {
+      action: '/share', method: 'POST', enctype: 'multipart/form-data',
+    });
+    form.innerHTML = '<input type=file name=files multiple><input name=text value="من المعرض">';
+    const data = new DataTransfer();
+    data.items.add(new File(['jpeg'], 'صورة المعرض.jpg', { type: 'image/jpeg' }));
+    form.elements[0].files = data.files;
+    document.body.append(form);
+    form.submit();
+  });
+  await s.getByText('صورة المعرض.jpg').waitFor();
+  await s.getByText('من المعرض', { exact: true }).waitFor();
+  await s.getByLabel('رابط الاتصال').waitFor();
+  assert.equal(new URL(s.url()).search, '');
+  await shot(s, '8-shared');
+  console.log('ok - shared from another app');
+
   const c = await phone('Pixel 7');
   await c.goto(link);
   await c.getByText('هذا الرابط مستخدم بين جهازين').waitFor();

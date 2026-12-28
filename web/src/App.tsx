@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Check, Copy, Download, File as FileIcon, FileAudio, FileImage, FileVideo, Plus, Share2, X } from 'lucide-react';
+import { Check, Copy, Download, File as FileIcon, FileAudio, FileImage, FileVideo, MessageSquareText, Plus, Send, Share2, Smartphone, X } from 'lucide-react';
 import QRCode from 'qrcode';
 import { isSecret, newSecret } from './lib/room.ts';
 import { isFinished, type Transfer } from './lib/transfers.ts';
 import { cannotDownload, canShare, save, share } from './lib/save.ts';
+import { useInstall } from './lib/install.ts';
+import { takeShared } from './lib/shared.ts';
 import type { LinkState } from './lib/link.ts';
 import { useSession, useWakeLock } from './useSession.ts';
+
+type Item = File | string;
 
 const secretFromUrl = () => {
   const hash = location.hash.slice(1);
@@ -35,14 +39,18 @@ export function App() {
     return () => removeEventListener('beforeunload', warn);
   }, [busy]);
 
-  const start = (files: File[]) => {
-    add(files);
+  const start = (items: Item[]) => {
+    add(items);
     if (secret) return;
     const created = newSecret();
     history.replaceState(null, '', `#${created}`);
     setInvited(false);
     setSecret(created);
   };
+  // Opened from another app's share menu.
+  useEffect(() => {
+    takeShared().then(items => { if (items.length) start(items); }).catch(console.error);
+  }, []);
   const leave = () => {
     if (transfers.some(t => !isFinished(t)) && !confirm('هناك ملفات لم يكتمل نقلها. هل تريد إنهاء الاتصال؟')) return;
     history.replaceState(null, '', location.pathname);
@@ -89,7 +97,8 @@ function Wordmark({ state }: { state: LinkState | null }) {
   );
 }
 
-function Home({ onFiles }: { onFiles: (files: File[]) => void }) {
+function Home({ onFiles }: { onFiles: (files: Item[]) => void }) {
+  const { install, manual } = useInstall();
   return (
     <section className="home">
       <p className="lead">أرسل صورك وفيديوهاتك وأي ملف من جهازك إلى أي جهاز، مهما كانت المسافة.</p>
@@ -97,11 +106,32 @@ function Home({ onFiles }: { onFiles: (files: File[]) => void }) {
         <PickFiles className="btn primary big" onFiles={onFiles}>اختيار ملفات للإرسال</PickFiles>
         <button className="btn big" onClick={() => onFiles([])}>استقبال ملفات</button>
       </div>
+      <Composer onSend={text => onFiles([text])} />
       <p className="note">
         يفتح الطرف الآخر رابطًا من هاتفه أو كمبيوتره، بلا تثبيت ولا حساب.
         تنتقل الملفات مشفّرة بين الجهازين ولا تُحفظ على أي خادم.
       </p>
+      {install && <button className="btn add" onClick={install}><Smartphone /> إضافة وصل إلى الشاشة الرئيسية</button>}
+      {manual && (
+        <p className="note">لفتح وصل كتطبيق: اضغط زر المشاركة في Safari، ثم «إضافة إلى الشاشة الرئيسية».</p>
+      )}
     </section>
+  );
+}
+
+function Composer({ onSend }: { onSend: (text: string) => void }) {
+  const [text, setText] = useState('');
+  return (
+    <form className="composer" onSubmit={event => {
+      event.preventDefault();
+      if (!text.trim()) return;
+      onSend(text.trim());
+      setText('');
+    }}>
+      <textarea rows={1} dir="auto" value={text} onChange={event => setText(event.target.value)}
+        placeholder="اكتب نصًا أو الصق رابطًا" aria-label="نص للإرسال" />
+      <button className="btn" disabled={!text.trim()}><Send /> إرسال</button>
+    </form>
   );
 }
 
@@ -141,15 +171,10 @@ function Connect({ secret, state, invited, retry }: {
 
 function Invite({ url }: { url: string }) {
   const [qr, setQr] = useState('');
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useCopied();
   useEffect(() => {
     QRCode.toDataURL(url, { width: 480, margin: 2, color: { dark: '#0B1120', light: '#FFFFFF' } }).then(setQr);
   }, [url]);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 2000);
-    return () => clearTimeout(timer);
-  }, [copied]);
 
   return (
     <>
@@ -161,7 +186,7 @@ function Invite({ url }: { url: string }) {
             <Share2 /> مشاركة الرابط
           </button>
         )}
-        <button className="btn" onClick={() => navigator.clipboard.writeText(url).then(() => setCopied(true))}>
+        <button className="btn" onClick={() => navigator.clipboard.writeText(url).then(setCopied)}>
           {copied ? <><Check /> نُسخ الرابط</> : <><Copy /> نسخ الرابط</>}
         </button>
       </div>
@@ -172,7 +197,7 @@ function Invite({ url }: { url: string }) {
 
 function TransferList({ transfers, accept, cancel, connected, onFiles }: {
   transfers: Transfer[]; accept: (key: string) => void; cancel: (key: string) => void;
-  connected: boolean; onFiles: (files: File[]) => void;
+  connected: boolean; onFiles: (files: Item[]) => void;
 }) {
   const offers = transfers.filter(t => t.direction === 'in' && t.status === 'offered');
   const received = transfers.filter(t => t.blob);
@@ -192,15 +217,60 @@ function TransferList({ transfers, accept, cancel, connected, onFiles }: {
       )}
       <ul>
         {[...transfers].reverse().map(t => (
-          <Row key={t.key} t={t} connected={connected} accept={accept} cancel={cancel} />
+          t.text === undefined
+            ? <Row key={t.key} t={t} connected={connected} accept={accept} cancel={cancel} />
+            : <TextRow key={t.key} t={t} text={t.text} connected={connected} cancel={cancel} />
         ))}
       </ul>
-      {transfers.length === 0 && <p className="note">لا توجد ملفات بعد. أضف ملفات من هنا، أو انتظر ما يرسله الطرف الآخر.</p>}
+      {transfers.length === 0 && <p className="note">لا يوجد شيء بعد. أضف ملفات أو اكتب نصًا، أو انتظر ما يرسله الطرف الآخر.</p>}
       <PickFiles className={`btn add ${transfers.length === 0 ? 'primary big' : ''}`} onFiles={onFiles}>
         <Plus /> إضافة ملفات
       </PickFiles>
+      <Composer onSend={text => onFiles([text])} />
     </section>
   );
+}
+
+function TextRow({ t, text, connected, cancel }: {
+  t: Transfer; text: string; connected: boolean; cancel: (key: string) => void;
+}) {
+  const [copied, setCopied] = useCopied();
+  const incoming = t.direction === 'in';
+  const status = incoming ? 'نص من الطرف الآخر'
+    : t.status === 'offered' ? (connected ? 'جارٍ الإرسال' : 'جاهز للإرسال') : describe(t, connected);
+  return (
+    <li className={`row ${t.status}`} data-status={t.status} data-direction={t.direction}>
+      <span className="preview glyph"><MessageSquareText /></span>
+      <div className="about">
+        <p className="text" dir="auto">{text}</p>
+        <span className="meta">{status}</span>
+      </div>
+      <div className="tools">
+        {incoming && /^https?:\/\/\S+$/i.test(text) && (
+          <a className="btn" href={text} target="_blank" rel="noopener noreferrer">فتح الرابط</a>
+        )}
+        {incoming && (
+          <button className="btn primary" onClick={() => navigator.clipboard.writeText(text).then(setCopied)}>
+            {copied ? <><Check /> نُسخ</> : <><Copy /> نسخ</>}
+          </button>
+        )}
+        {!isFinished(t) && (
+          <button className="btn icon" onClick={() => cancel(t.key)} aria-label="إلغاء النص"><X /></button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** True for two seconds after the second value is called. */
+function useCopied(): [boolean, () => void] {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return [copied, () => setCopied(true)];
 }
 
 function Row({ t, connected, accept, cancel }: {
@@ -302,7 +372,7 @@ function Size({ bytes }: { bytes: number }) {
 }
 
 function PickFiles({ onFiles, className, children }: {
-  onFiles: (files: File[]) => void; className: string; children: ReactNode;
+  onFiles: (files: Item[]) => void; className: string; children: ReactNode;
 }) {
   const input = useRef<HTMLInputElement>(null);
   return (
@@ -317,7 +387,7 @@ function PickFiles({ onFiles, className, children }: {
   );
 }
 
-function DropArea({ onFiles, children }: { onFiles: (files: File[]) => void; children: ReactNode }) {
+function DropArea({ onFiles, children }: { onFiles: (files: Item[]) => void; children: ReactNode }) {
   const [over, setOver] = useState(false);
   return (
     <div className={`page ${over ? 'over' : ''}`}
