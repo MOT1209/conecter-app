@@ -1,8 +1,10 @@
+# The web version (web/). It lives here because hosts look for a Dockerfile in
+# the repository root.
 FROM node:22-slim AS build
 WORKDIR /app
-COPY package*.json ./
+COPY web/package*.json ./
 RUN npm ci
-COPY . .
+COPY web/ .
 RUN npm run build && npm prune --omit=dev
 
 FROM node:22-slim
