@@ -37,7 +37,8 @@ export async function openRoom(secret: string): Promise<Room> {
   );
 
   return {
-    id: await idFor('wasl-web room id'),
+    // Changes with the transfer protocol, so that outdated pages never meet new ones.
+    id: await idFor('wasl-web room id 2'),
     presenceId: await idFor('wasl-web presence id'),
     async seal(message) {
       const iv = crypto.getRandomValues(new Uint8Array(12));

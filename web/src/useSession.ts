@@ -3,6 +3,7 @@ import { Link, type LinkState } from './lib/link.ts';
 import { openRoom } from './lib/room.ts';
 import type { Device } from './lib/devices.ts';
 import { Pairing, type PairState } from './lib/pairing.ts';
+import { disk, loadKept } from './lib/disk.ts';
 import { Transfers, type Transfer } from './lib/transfers.ts';
 
 /** Connects to the room behind `secret` and exposes its live state. */
@@ -26,7 +27,7 @@ export function useSession(secret: string | null, onSaved: (device: Device) => v
     const refresh = () => {
       timer ??= setTimeout(() => { timer = undefined; setTransfers(current.list()); }, 100);
     };
-    const current = new Transfers(refresh);
+    const current = new Transfers(refresh, disk);
     store.current = current;
     current.add(early.current.splice(0));
     const pair = new Pairing(setPairState, device => saved.current(device));
@@ -37,12 +38,13 @@ export function useSession(secret: string | null, onSaved: (device: Device) => v
       const [room, config] = await Promise.all([
         openRoom(secret),
         fetch('/config.json').then(r => r.json()),
+        loadKept(),
       ]);
       if (cancelled) return;
       link.current = new Link(room, config.iceServers, {
         state: setState,
-        open: channel => {
-          current.attach(channel);
+        open: (channel, lanes) => {
+          current.attach(channel, lanes);
           pair.attach(data => { if (channel.readyState === 'open') channel.send(data); });
         },
         lost: () => {
