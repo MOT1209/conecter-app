@@ -22,6 +22,7 @@ interface PairingPayload {
   device_name: string;
   tls_fingerprint: string;
   public_key: string;
+  pairing_code: string;
 }
 interface Props {
   devices: Device[];
@@ -45,6 +46,7 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh, onControl
   const [dropState, setDropState] = useState<DropState>('empty');
   const [selectedFiles, setSelectedFiles] = useState<SelectedFile[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
+  const [qrContent, setQrContent] = useState('');
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [sending, setSending] = useState(false);
   const [clipboardContent, setClipboardContent] = useState('');
@@ -56,59 +58,55 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh, onControl
   const recentTransfers = transfers.slice(0, 5);
   const connectedDevices = devices.filter(d => d.status === 'online');
 
-  // Generate QR locally — no external API.
-  // The payload carries the TLS certificate fingerprint: the phone pins it and
-  // refuses any other certificate, which is what makes the self-signed
-  // certificate safe against a man in the middle on the same Wi-Fi.
+  // The code changes every 5 minutes and after each successful pairing, and the
+  // QR carries it, so poll the backend to keep both current.
   useEffect(() => {
     if (!systemInfo) return;
     let cancelled = false;
 
-    invoke<PairingPayload>('get_pairing_payload')
-      .then(payload => {
-        if (cancelled) return;
-        setFingerprint(payload.tls_fingerprint);
+    const refresh = () => {
+      invoke<PairingPayload>('get_pairing_payload')
+        .then(payload => {
+          if (cancelled) return;
+          setFingerprint(payload.tls_fingerprint);
+          setPairingCode(payload.pairing_code);
 
-        // Keep the payload small: a dense QR at this size is unscannable on a
-        // phone camera. Short keys, and no public key — the certificate
-        // fingerprint is the trust anchor, and the key arrives over the
-        // channel that fingerprint already authenticates.
-        const compact = {
-          v: payload.version,
-          ip: payload.ip,
-          cp: payload.control_port,
-          dp: payload.data_port,
-          id: payload.device_id,
-          fp: payload.tls_fingerprint,
-        };
-
-        return QRCode.toDataURL(JSON.stringify(compact), {
-          width: 320,
-          margin: 2,
-          errorCorrectionLevel: 'L',
-          color: { dark: '#0B1120', light: '#FFFFFF' },
-        }).then(url => { if (!cancelled) setQrDataUrl(url); });
-      })
-      .catch(() => {});
-
-    return () => { cancelled = true; };
-  }, [systemInfo]);
-
-  // The typed pairing code expires after 5 minutes; keep a fresh one on screen.
-  useEffect(() => {
-    if (!systemInfo) return;
-    let cancelled = false;
-
-    const fetchCode = () => {
-      invoke<string>('get_pairing_code')
-        .then(code => { if (!cancelled) setPairingCode(code); })
+          // Keep the payload small: a dense QR at this size is unscannable on a
+          // phone camera. Short keys, and no public key — the certificate
+          // fingerprint is the trust anchor, and the key arrives over the
+          // channel that fingerprint already authenticates.
+          setQrContent(JSON.stringify({
+            v: payload.version,
+            ip: payload.ip,
+            cp: payload.control_port,
+            dp: payload.data_port,
+            id: payload.device_id,
+            fp: payload.tls_fingerprint,
+            pc: payload.pairing_code,
+          }));
+        })
         .catch(() => {});
     };
 
-    fetchCode();
-    const timer = setInterval(fetchCode, 60_000);
+    refresh();
+    const timer = setInterval(refresh, 3_000);
     return () => { cancelled = true; clearInterval(timer); };
   }, [systemInfo]);
+
+  // Generate QR locally — no external API — and only when its content changed.
+  // The fingerprint lets the phone pin our certificate; the pairing code lets
+  // the phone prove to us that it was in front of this screen.
+  useEffect(() => {
+    if (!qrContent) return;
+    let cancelled = false;
+    QRCode.toDataURL(qrContent, {
+      width: 320,
+      margin: 2,
+      errorCorrectionLevel: 'L',
+      color: { dark: '#0B1120', light: '#FFFFFF' },
+    }).then(url => { if (!cancelled) setQrDataUrl(url); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [qrContent]);
 
   // The card used to own a local flag, so it showed "مفعّل" while the real
   // Rust setting was untouched and nothing ever synced. Read and write the
@@ -299,12 +297,12 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh, onControl
                 </div>
                 <div
                   className="qr-code-value mono"
-                  style={{ letterSpacing: '0.28em', fontVariantNumeric: 'tabular-nums' }}
+                  dir="ltr"
                 >
-                  {pairingCode || '••••••••'}
+                  {pairingCode.match(/.{1,4}/g)?.join('-') ?? '••••-••••-••••'}
                 </div>
                 <div className="qr-ip text-secondary" style={{ font: 'var(--type-body-sm)' }}>
-                  صالح 5 دقائق · لا يُرسل الكود عبر الشبكة
+                  صالح 5 دقائق ولجهاز واحد · لا يُرسل الكود عبر الشبكة
                 </div>
               </>
             )}

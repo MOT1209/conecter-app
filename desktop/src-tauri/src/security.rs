@@ -173,6 +173,52 @@ pub fn random_challenge() -> AppResult<String> {
     Ok(hex::encode(buf))
 }
 
+// ─── Pairing code ─────────────────────────────────────────────────────────────
+
+/// Crockford base32: no I, L, O or U, so a typed code is hard to misread.
+const PAIRING_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/// 12 symbols = 60 bits. Anyone on the LAN can obtain an HMAC keyed by this code
+/// and guess offline, so its entropy — not rate limiting — is what protects it.
+/// Must match PAIRING_CODE_LENGTH on Android; never shorten it.
+const PAIRING_CODE_LEN: usize = 12;
+
+pub fn random_pairing_code() -> AppResult<String> {
+    use ring::rand::SecureRandom;
+    let mut buf = [0u8; PAIRING_CODE_LEN];
+    SystemRandom::new()
+        .fill(&mut buf)
+        .map_err(|_| AppError::Security("system RNG unavailable".into()))?;
+    // 256 is a multiple of 32, so masking introduces no bias.
+    Ok(buf.iter().map(|b| PAIRING_ALPHABET[(b & 31) as usize] as char).collect())
+}
+
+/// The desktop's proof that it knows the code, bound to its own certificate.
+/// The `wasl-pair-desktop` / `wasl-pair-phone` prefixes keep the two directions
+/// apart: the nonce is chosen by the peer, so without them this could be used as
+/// an oracle to forge a phone's proof.
+pub fn desktop_pairing_proof(code: &str, nonce: &str, fingerprint: &str) -> String {
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, code.as_bytes());
+    let message = format!("wasl-pair-desktop:{nonce}:{fingerprint}");
+    hex::encode(ring::hmac::sign(&key, message.as_bytes()).as_ref())
+}
+
+/// Check a phone's proof that it knows the code. It covers this connection's
+/// challenge and the identity being enrolled, so it cannot be replayed or moved
+/// to another key.
+pub fn verify_phone_pairing_proof(
+    code: &str,
+    challenge: &str,
+    device_id: &str,
+    public_key: &str,
+    fingerprint: &str,
+    proof_hex: &str,
+) -> bool {
+    let Ok(proof) = hex::decode(proof_hex) else { return false };
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, code.as_bytes());
+    let message = format!("wasl-pair-phone:{challenge}:{device_id}:{public_key}:{fingerprint}");
+    ring::hmac::verify(&key, message.as_bytes(), &proof).is_ok()
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 #[cfg(unix)]
@@ -273,4 +319,41 @@ pub fn pinned_connector(fingerprint: &str) -> AppResult<tokio_rustls::TlsConnect
         .with_no_client_auth();
 
     Ok(tokio_rustls::TlsConnector::from(Arc::new(config)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Same vectors as PairingProofTest.kt — the two sides must agree byte for byte.
+    const CODE: &str = "7K3M9QXV2B4D";
+    const DESKTOP_PROOF: &str = "51d64527374d615082b21a268acc82034af926d13a0e13215a8c035caa64f04d";
+    const PHONE_PROOF: &str = "cf17bc1a7e59913a22e6ced0f3a8f4fcb042f7c53635e758bc20dc6277e6a96b";
+
+    #[test]
+    fn desktop_proof_matches_shared_vector() {
+        assert_eq!(desktop_pairing_proof(CODE, &"ab".repeat(32), &"cd".repeat(32)), DESKTOP_PROOF);
+    }
+
+    #[test]
+    fn phone_proof_is_bound_to_every_input() {
+        let (ch, key, fp) = ("11".repeat(32), "22".repeat(32), "cd".repeat(32));
+        let check = |code: &str, ch: &str, id: &str, key: &str, fp: &str| {
+            verify_phone_pairing_proof(code, ch, id, key, fp, PHONE_PROOF)
+        };
+        assert!(check(CODE, &ch, "android_12345678", &key, &fp));
+        assert!(!check("7K3M9QXV2B4E", &ch, "android_12345678", &key, &fp));
+        assert!(!check(CODE, &"12".repeat(32), "android_12345678", &key, &fp));
+        assert!(!check(CODE, &ch, "android_other", &key, &fp));
+        assert!(!check(CODE, &ch, "android_12345678", &"23".repeat(32), &fp));
+        assert!(!check(CODE, &ch, "android_12345678", &key, &"ce".repeat(32)));
+    }
+
+    #[test]
+    fn pairing_code_has_full_length_and_alphabet() {
+        let code = random_pairing_code().unwrap();
+        assert_eq!(code.len(), PAIRING_CODE_LEN);
+        assert!(code.bytes().all(|b| PAIRING_ALPHABET.contains(&b)));
+        assert_ne!(code, random_pairing_code().unwrap());
+    }
 }

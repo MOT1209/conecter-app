@@ -21,7 +21,7 @@ use tokio_tungstenite::tungstenite::protocol::Message;
 use uuid::Uuid;
 
 use crate::clipboard_sync::CLIPBOARD_MANAGER;
-use crate::connection_manager::{TransportType, CONNECTION_MANAGER};
+use crate::connection_manager::{PairingStatus, TransportType, CONNECTION_MANAGER};
 use crate::error::{lock, AppError, AppResult};
 use crate::security;
 
@@ -177,8 +177,8 @@ lazy_static::lazy_static! {
     static ref AUTH_ATTEMPTS: Arc<Mutex<HashMap<String, (u32, Instant)>>> =
         Arc::new(Mutex::new(HashMap::new()));
 
-    /// Short pairing code shown in the UI for phones that cannot scan the QR,
-    /// with the moment it was issued. Valid for PAIRING_CODE_TTL.
+    /// Pairing code carried in the QR and shown for typing, with the moment it was
+    /// issued. Valid for PAIRING_CODE_TTL, and for enrolling a single phone.
     static ref PAIRING_CODE: Arc<Mutex<Option<(String, Instant)>>> = Arc::new(Mutex::new(None));
 
     /// (device_id, device_name, data_port) echoed back when a phone pairs by code.
@@ -191,10 +191,10 @@ pub fn set_pairing_identity(device_id: &str, device_name: &str, data_port: u16) 
     *lock(&PAIRING_IDENTITY) = (device_id.to_string(), device_name.to_string(), data_port);
 }
 
-/// How long a manually-typed pairing code stays valid.
+/// How long a pairing code stays valid.
 const PAIRING_CODE_TTL: Duration = Duration::from_secs(300);
 
-/// Issue (or reuse) the short pairing code. Regenerates once expired.
+/// Issue (or reuse) the pairing code. Regenerates once expired.
 pub fn pairing_code() -> AppResult<String> {
     let mut slot = lock(&PAIRING_CODE);
     if let Some((code, issued)) = slot.as_ref() {
@@ -202,14 +202,7 @@ pub fn pairing_code() -> AppResult<String> {
             return Ok(code.clone());
         }
     }
-    // 8 digits from the system RNG — short enough to type, and only useful
-    // within the TTL against a peer that must also prove it holds the cert.
-    use ring::rand::SecureRandom;
-    let mut buf = [0u8; 4];
-    ring::rand::SystemRandom::new()
-        .fill(&mut buf)
-        .map_err(|_| AppError::Security("system RNG unavailable".into()))?;
-    let code = format!("{:08}", u32::from_be_bytes(buf) % 100_000_000);
+    let code = security::random_pairing_code()?;
     *slot = Some((code.clone(), Instant::now()));
     Ok(code)
 }
@@ -220,6 +213,22 @@ fn active_pairing_code() -> Option<String> {
     slot.as_ref()
         .filter(|(_, issued)| issued.elapsed() < PAIRING_CODE_TTL)
         .map(|(code, _)| code.clone())
+}
+
+/// Check a phone's pairing proof against the active code, and burn the code when
+/// it matches so it cannot enrol a second device.
+fn consume_pairing_proof(challenge: &str, device_id: &str, public_key: &str, proof: &str) -> bool {
+    let mut slot = lock(&PAIRING_CODE);
+    let Some((code, issued)) = slot.as_ref() else { return false };
+    if issued.elapsed() >= PAIRING_CODE_TTL
+        || !security::verify_phone_pairing_proof(
+            code, challenge, device_id, public_key, &tls_fingerprint(), proof,
+        )
+    {
+        return false;
+    }
+    *slot = None;
+    true
 }
 
 /// A control connection with no traffic for this long is considered dead.
@@ -296,13 +305,55 @@ pub fn init_db() -> AppResult<()> {
             last_seen        INTEGER NOT NULL DEFAULT 0,
             connection_count INTEGER NOT NULL DEFAULT 0
         );
+
+        CREATE TABLE IF NOT EXISTS settings (
+            key   TEXT PRIMARY KEY,
+            value INTEGER NOT NULL
+        );
         ",
     )?;
 
     // The trust store (keys, trusted/blocked flags) must outlive the process:
     // a restart used to reset TOFU key-pinning and unblock blocked devices.
     CONNECTION_MANAGER.init_persistence(&path_str);
+
+    // Likewise the clipboard switches: they used to turn themselves back on at
+    // every launch.
+    if let Some(v) = read_flag(&conn, CLIPBOARD_ENABLED_KEY) {
+        CLIPBOARD_MANAGER.set_enabled(v);
+    }
+    if let Some(v) = read_flag(&conn, CLIPBOARD_AUTO_KEY) {
+        CLIPBOARD_MANAGER.set_auto_sync(v);
+    }
     Ok(())
+}
+
+const CLIPBOARD_ENABLED_KEY: &str = "clipboard_enabled";
+const CLIPBOARD_AUTO_KEY: &str = "clipboard_auto_sync";
+
+fn read_flag(conn: &Connection, key: &str) -> Option<bool> {
+    conn.query_row("SELECT value FROM settings WHERE key = ?1", params![key], |r| {
+        r.get::<_, i64>(0)
+    })
+    .ok()
+    .map(|v| v != 0)
+}
+
+fn write_flag(conn: &Connection, key: &str, value: bool) -> rusqlite::Result<usize> {
+    conn.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+        params![key, value as i64],
+    )
+}
+
+pub fn set_clipboard_enabled(enabled: bool) {
+    CLIPBOARD_MANAGER.set_enabled(enabled);
+    with_db(|conn| write_flag(conn, CLIPBOARD_ENABLED_KEY, enabled));
+}
+
+pub fn set_clipboard_auto_sync(auto: bool) {
+    CLIPBOARD_MANAGER.set_auto_sync(auto);
+    with_db(|conn| write_flag(conn, CLIPBOARD_AUTO_KEY, auto));
 }
 
 fn with_db<F, T>(f: F) -> Option<T>
@@ -684,13 +735,20 @@ async fn handle_control_connection(tls: TlsServerStream, peer_ip: String) {
     // ── Disconnected ──────────────────────────────────────────────────────────
     drop(outbox);
     writer.abort();
-    lock(&CONNECTED_ANDROIDS).retain(|d| d.id != device_id);
-    CONNECTION_MANAGER.disconnect_device(&device_id);
-    emit("device-disconnected", json!({ "device_id": device_id }));
+    close_session(&device_id, &token);
     println!("[WS] device disconnected: {device_id} ({peer_ip})");
 }
 
-/// Prove to a pairing phone that we hold the short code, without ever sending
+/// Clean up after one control connection. The phone may already be back on a newer
+/// one, so only state belonging to this session's token is touched.
+fn close_session(device_id: &str, token: &str) {
+    lock(&CONNECTED_ANDROIDS).retain(|d| d.session_token != token);
+    if CONNECTION_MANAGER.end_session(device_id, token) {
+        emit("device-disconnected", json!({ "device_id": device_id }));
+    }
+}
+
+/// Prove to a pairing phone that we hold the code, without ever sending
 /// the code itself. The HMAC covers the phone's nonce *and* our certificate
 /// fingerprint, so a man in the middle that swapped the certificate cannot
 /// produce a value the phone will accept.
@@ -701,21 +759,15 @@ fn build_pair_code_proof(nonce: &str) -> serde_json::Value {
             "error": "لا يوجد كود اقتران فعّال — اعرض الكود في تطبيق الكمبيوتر"
         });
     };
-    if nonce.len() < 16 {
+    if nonce.len() != 64 || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
         return json!({ "type": "PAIR_CODE_ERROR", "error": "nonce غير صالح" });
     }
 
     let fingerprint = tls_fingerprint();
-    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, code.as_bytes());
-    let mut message = String::with_capacity(nonce.len() + fingerprint.len());
-    message.push_str(nonce);
-    message.push_str(&fingerprint);
-    let tag = ring::hmac::sign(&key, message.as_bytes());
-
     let (device_id, device_name, data_port) = lock(&PAIRING_IDENTITY).clone();
     json!({
         "type": "PAIR_CODE_PROOF",
-        "hmac": hex::encode(tag.as_ref()),
+        "hmac": security::desktop_pairing_proof(&code, nonce, &fingerprint),
         "device_id": device_id,
         "device_name": device_name,
         "data_port": data_port,
@@ -784,21 +836,38 @@ where
         return None;
     }
 
-    // Known-key check: a device id may not change its public key.
-    if !CONNECTION_MANAGER.bind_or_check_key(&device_id, &public_key) {
-        eprintln!("[Auth] public key mismatch for {device_id} — possible impersonation");
-        emit(
-            "security-alert",
-            json!({ "message": format!("مفتاح مختلف لجهاز معروف: {device_name}") }),
-        );
-        return None;
-    }
-
-    CONNECTION_MANAGER.register_device(&device_id, &device_name, &platform);
-
     if CONNECTION_MANAGER.is_blocked(&device_id) {
         eprintln!("[Auth] blocked device rejected: {device_id}");
         return None;
+    }
+
+    // The signature only proves the peer owns *a* key; anyone on the network can
+    // generate one. Authorisation comes from having paired: either right now, by
+    // proving knowledge of the code on our screen, or earlier with this same key.
+    let proof = parsed["pairing_proof"].as_str().unwrap_or("");
+    if !proof.is_empty() && consume_pairing_proof(challenge, &device_id, &public_key, proof) {
+        if !CONNECTION_MANAGER.pair_device(&device_id, &device_name, &platform, &public_key) {
+            return None;
+        }
+        println!("[Auth] paired {device_name} ({device_id})");
+    } else {
+        match CONNECTION_MANAGER.check_paired(&device_id, &public_key) {
+            PairingStatus::Paired => {
+                CONNECTION_MANAGER.register_device(&device_id, &device_name, &platform);
+            }
+            status => {
+                eprintln!("[Auth] {device_id} @ {peer_ip} refused: {status:?}");
+                if status == PairingStatus::KeyMismatch {
+                    emit(
+                        "security-alert",
+                        json!({ "message": format!("مفتاح مختلف لجهاز معروف: {device_name}") }),
+                    );
+                }
+                let refused = json!({ "type": "AUTH_FAILED", "reason": "PAIRING_REQUIRED" });
+                let _ = write.send(Message::Text(refused.to_string())).await;
+                return None;
+            }
+        }
     }
 
     let session = CONNECTION_MANAGER.create_session(&device_id, TransportType::LocalWiFi)?;
@@ -823,7 +892,10 @@ where
         "session_token": session.token,
         "expires_at": session.expires_at,
     });
-    write.send(Message::Text(ok.to_string())).await.ok()?;
+    if write.send(Message::Text(ok.to_string())).await.is_err() {
+        close_session(&device_id, &session.token);
+        return None;
+    }
 
     println!("[Auth] {device_name} ({device_id}) authenticated from {peer_ip}");
     emit(
@@ -1897,6 +1969,7 @@ fn normalise_path(path: &std::path::Path) -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
     use tokio::io::AsyncWriteExt;
 
     #[tokio::test]
@@ -1949,5 +2022,91 @@ mod tests {
             .expect("read should not fail");
 
         assert_eq!(outcome, FillOutcome::Eof);
+    }
+
+    struct Phone {
+        id: &'static str,
+        key: Ed25519KeyPair,
+    }
+
+    impl Phone {
+        fn new(id: &'static str) -> Self {
+            let rng = ring::rand::SystemRandom::new();
+            let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+            Self { id, key: Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap() }
+        }
+
+        fn public_key(&self) -> String {
+            hex::encode(self.key.public_key().as_ref())
+        }
+
+        fn proof(&self, code: &str, challenge: &str) -> String {
+            let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, code.as_bytes());
+            let message = format!(
+                "wasl-pair-phone:{challenge}:{}:{}:{}",
+                self.id, self.public_key(), tls_fingerprint()
+            );
+            hex::encode(ring::hmac::sign(&key, message.as_bytes()).as_ref())
+        }
+
+        /// Answer one challenge; returns the session token when accepted.
+        async fn connect(&self, code: Option<&str>) -> Option<String> {
+            let challenge = security::random_challenge().unwrap();
+            let signature = self.key.sign(format!("{challenge}:{}", self.id).as_bytes());
+            let mut response = json!({
+                "type": "AUTH_RESPONSE",
+                "device_id": self.id,
+                "public_key": self.public_key(),
+                "signature": hex::encode(signature.as_ref()),
+            });
+            if let Some(code) = code {
+                response["pairing_proof"] = json!(self.proof(code, &challenge));
+            }
+            let mut read = futures_util::stream::iter([Ok(Message::Text(response.to_string()))]);
+            let mut write = futures_util::sink::drain();
+            let (outbox, _rx) = tokio::sync::mpsc::unbounded_channel();
+            authenticate(&mut read, &mut write, &challenge, "127.0.0.1", &outbox)
+                .await
+                .map(|s| s.token)
+        }
+    }
+
+    // One test, because it drives the process-wide pairing code and registry.
+    #[tokio::test]
+    async fn only_a_phone_that_knows_the_code_gets_a_session() {
+        let phone = Phone::new("phone-1");
+        let code = pairing_code().unwrap();
+
+        assert!(phone.connect(None).await.is_none(), "unpaired phone was accepted");
+        assert!(phone.connect(Some("000000000000")).await.is_none(), "wrong code was accepted");
+
+        let first = phone.connect(Some(&code)).await.expect("pairing with the code");
+        let second = phone.connect(None).await.expect("reconnecting once paired");
+
+        // The code enrolled one phone and is now spent.
+        assert!(Phone::new("phone-2").connect(Some(&code)).await.is_none(), "code was reused");
+        assert_ne!(pairing_code().unwrap(), code);
+
+        // Same id, different key.
+        assert!(Phone::new("phone-1").connect(None).await.is_none(), "impersonator accepted");
+
+        // The dead first connection closing must not take down the second.
+        close_session("phone-1", &first);
+        assert!(CONNECTION_MANAGER.validate_session("phone-1", &second));
+        assert!(get_connected_android_devices().iter().any(|d| d.session_token == second));
+        close_session("phone-1", &second);
+        assert!(get_connected_android_devices().iter().all(|d| d.id != "phone-1"));
+    }
+
+    #[test]
+    fn saved_flags_survive_and_default_to_unset() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value INTEGER NOT NULL)")
+            .unwrap();
+        assert_eq!(read_flag(&conn, CLIPBOARD_ENABLED_KEY), None);
+        write_flag(&conn, CLIPBOARD_ENABLED_KEY, false).unwrap();
+        assert_eq!(read_flag(&conn, CLIPBOARD_ENABLED_KEY), Some(false));
+        write_flag(&conn, CLIPBOARD_ENABLED_KEY, true).unwrap();
+        assert_eq!(read_flag(&conn, CLIPBOARD_ENABLED_KEY), Some(true));
     }
 }

@@ -97,6 +97,21 @@ object SecureChannel {
         return context.socketFactory
     }
 
+    /** What the desktop must return to prove it knows [code]; see security.rs. */
+    fun desktopPairingProof(code: String, nonce: String, fingerprint: String): String =
+        hmacSha256Hex(code, "wasl-pair-desktop:$nonce:$fingerprint".toByteArray())
+
+    /** Our proof to the desktop, bound to this handshake and to our identity. */
+    fun phonePairingProof(
+        code: String,
+        challenge: String,
+        deviceId: String,
+        publicKey: String,
+        fingerprint: String,
+    ): String = hmacSha256Hex(
+        code, "wasl-pair-phone:$challenge:$deviceId:$publicKey:$fingerprint".toByteArray()
+    )
+
     /** HMAC-SHA256 keyed by the pairing code, lowercase hex. */
     fun hmacSha256Hex(key: String, message: ByteArray): String {
         val mac = javax.crypto.Mac.getInstance("HmacSHA256")

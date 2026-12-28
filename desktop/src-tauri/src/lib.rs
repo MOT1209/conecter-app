@@ -39,6 +39,8 @@ pub struct PairingPayload {
     /// self-signed certificate safe here.
     pub tls_fingerprint: String,
     pub public_key: String,
+    /// One-time code the phone must prove it read before we accept it.
+    pub pairing_code: String,
 }
 
 lazy_static::lazy_static! {
@@ -156,14 +158,8 @@ fn get_pairing_payload() -> Result<PairingPayload, AppError> {
         device_name: device_name(),
         tls_fingerprint: network::tls_fingerprint(),
         public_key: security::public_key_hex()?,
+        pairing_code: network::pairing_code()?,
     })
-}
-
-/// Short code a phone can type instead of scanning the QR. Valid 5 minutes; the
-/// desktop proves it holds this code rather than ever transmitting it.
-#[tauri::command]
-fn get_pairing_code() -> Result<String, AppError> {
-    network::pairing_code()
 }
 
 // ─── Transfer approval ────────────────────────────────────────────────────────
@@ -242,7 +238,7 @@ fn get_clipboard_sync_enabled() -> bool {
 
 #[tauri::command]
 fn set_clipboard_sync_enabled(enabled: bool) {
-    CLIPBOARD_MANAGER.set_enabled(enabled);
+    network::set_clipboard_enabled(enabled);
 }
 
 #[tauri::command]
@@ -252,7 +248,7 @@ fn get_clipboard_auto_sync() -> bool {
 
 #[tauri::command]
 fn set_clipboard_auto_sync(auto: bool) {
-    CLIPBOARD_MANAGER.set_auto_sync(auto);
+    network::set_clipboard_auto_sync(auto);
 }
 
 /// Send the given text to every connected phone right away — the manual
@@ -408,6 +404,10 @@ pub fn run() {
             // Give the network layer a handle so it can push events to the UI
             // instead of the UI polling every 1.5s.
             network::set_app_handle(app.handle().clone());
+            // Before the UI can ask for them, so saved settings are what it sees.
+            if let Err(e) = network::init_db() {
+                eprintln!("[DB] init failed: {e}");
+            }
             // Mirror the desktop clipboard to connected phones when auto-sync is on.
             network::spawn_clipboard_watcher(app.handle().clone());
             build_tray(app.handle())?;
@@ -425,7 +425,6 @@ pub fn run() {
             start_link_server,
             get_system_info,
             get_pairing_payload,
-            get_pairing_code,
             approve_transfer,
             deny_transfer,
             get_pending_approvals,

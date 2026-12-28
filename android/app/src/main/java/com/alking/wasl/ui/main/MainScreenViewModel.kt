@@ -150,6 +150,11 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
+        // Tell the user why a connection was refused, e.g. that they must pair again.
+        viewModelScope.launch {
+            linkClient.authError.collect { error -> if (error != null) _message.value = error }
+        }
+
         // Forget the send target as soon as the control channel drops, so the
         // send button reports "connect first" instead of failing silently.
         viewModelScope.launch {

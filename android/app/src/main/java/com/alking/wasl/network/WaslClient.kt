@@ -168,9 +168,10 @@ class WaslClient(
      * Connect to the desktop over TLS and authenticate with Ed25519 before
      * sending anything else. [fingerprint] comes from the pairing QR code.
      */
-    /** Connect using a stored pairing — the five fields always travel together. */
+    /** Connect using a pairing — its fields always travel together. */
     fun connectToPC(payload: PairingPayload) = connectToPC(
-        payload.ip, payload.controlPort, payload.deviceId, payload.deviceName, payload.tlsFingerprint
+        payload.ip, payload.controlPort, payload.deviceId, payload.deviceName, payload.tlsFingerprint,
+        payload.pairingCode
     )
 
     fun connectToPC(
@@ -178,8 +179,10 @@ class WaslClient(
         port: Int,
         deviceId: String,
         deviceName: String,
-        fingerprint: String? = null
+        fingerprint: String? = null,
+        pairingCode: String? = null
     ) {
+        _authError.value = null // so the same error is reported again if it recurs
         fingerprint?.let { setPinnedFingerprint(it) }
         val pin = pinnedFingerprint
         if (pin.isNullOrBlank()) {
@@ -206,7 +209,7 @@ class WaslClient(
                     wsSession = this
 
                     // ── Authenticate before the connection counts as usable ──
-                    if (!performHandshake(this, ip)) {
+                    if (!performHandshake(this, ip, pin, pairingCode)) {
                         Log.e(tag, "فشلت المصادقة مع الكمبيوتر")
                         if (current()) _isConnected.value = false
                         return@wss
@@ -252,7 +255,9 @@ class WaslClient(
      */
     private suspend fun performHandshake(
         session: DefaultClientWebSocketSession,
-        ip: String
+        ip: String,
+        pin: String,
+        pairingCode: String?
     ): Boolean {
         val challengeFrame = withTimeoutOrNull(10_000) {
             session.incoming.receive()
@@ -293,6 +298,7 @@ class WaslClient(
         }
 
         val deviceId = getDeviceId()
+        val publicKey = SecureChannel.publicKeyHex(context)
         val signature = SecureChannel.sign(context, "$challenge:$deviceId".toByteArray())
 
         val response = buildJsonObject {
@@ -300,8 +306,14 @@ class WaslClient(
             put("device_id", deviceId)
             put("device_name", sanitizedDeviceName())
             put("platform", "Android")
-            put("public_key", SecureChannel.publicKeyHex(context))
+            put("public_key", publicKey)
             put("signature", signature)
+            // Only when freshly paired: later connections are recognised by key.
+            if (pairingCode != null) {
+                put("pairing_proof", SecureChannel.phonePairingProof(
+                    pairingCode, challenge, deviceId, publicKey, pin
+                ))
+            }
             put("tcp_port", TCP_PORT)
             // Lets the desktop pin our inbound data channel in the other direction.
             put("data_fingerprint", LocalTlsServer.fingerprint(context))
@@ -317,7 +329,10 @@ class WaslClient(
         }.getOrNull() ?: return false
 
         if (reply["type"]?.jsonPrimitive?.content != "AUTH_OK") {
-            _authError.value = "رفض الكمبيوتر هوية هذا الجهاز"
+            _authError.value =
+                if (reply["reason"]?.jsonPrimitive?.contentOrNull == "PAIRING_REQUIRED")
+                    "هذا الهاتف غير مقترن بالكمبيوتر — امسح رمز QR من جديد"
+                else "رفض الكمبيوتر هوية هذا الجهاز"
             return false
         }
 
@@ -386,6 +401,7 @@ class WaslClient(
                     isPaused = false
                     _currentTransfer.value = _currentTransfer.value?.copy(status = "TRANSFERRING")
                 } else if (action == "CANCEL") {
+                    isPaused = false
                     activeJob?.cancel()
                     _currentTransfer.value = _currentTransfer.value?.copy(status = "CANCELLED")
                 }
@@ -554,9 +570,9 @@ class WaslClient(
     }
 
     /**
-     * Pair using the short code shown on the desktop, for users who cannot scan
+     * Pair using the code shown on the desktop, for users who cannot scan
      * the QR. The code never leaves this device: we send a random nonce, and the
-     * desktop answers with HMAC(code, nonce || its-own-cert-fingerprint). Only a
+     * desktop answers with an HMAC over it and its own cert fingerprint. Only a
      * peer that knows the code can produce that value, and because the
      * fingerprint we saw is inside the HMAC, a man in the middle presenting a
      * different certificate cannot match it.
@@ -604,7 +620,7 @@ class WaslClient(
 
                     val seen = trust.seenFingerprint ?: return@wss
                     val proof = reply["hmac"]?.jsonPrimitive?.contentOrNull ?: return@wss
-                    val expected = SecureChannel.hmacSha256Hex(code, (nonce + seen).toByteArray())
+                    val expected = SecureChannel.desktopPairingProof(code, nonce, seen)
                     if (!SecureChannel.constantTimeEqualsHex(proof.lowercase(), expected)) {
                         Log.e(tag, "[SECURITY] إثبات الكود غير مطابق — رُفض الاقتران")
                         return@wss
@@ -616,7 +632,8 @@ class WaslClient(
                         dataPort = reply["data_port"]?.jsonPrimitive?.content?.toIntOrNull() ?: TCP_PORT,
                         deviceId = reply["device_id"]?.jsonPrimitive?.contentOrNull ?: "win_pc",
                         tlsFingerprint = seen,
-                        deviceName = reply["device_name"]?.jsonPrimitive?.contentOrNull ?: "الكمبيوتر"
+                        deviceName = reply["device_name"]?.jsonPrimitive?.contentOrNull ?: "الكمبيوتر",
+                        pairingCode = code
                     )
                 }
                 payload
@@ -647,6 +664,8 @@ class WaslClient(
             return
         }
 
+        // A pause left over from an earlier transfer must not hold this one.
+        isPaused = false
         activeJob = coroutineScope.launch(Dispatchers.IO) {
             var socket: SSLSocket? = null
             var fis: FileInputStream? = null
@@ -812,6 +831,7 @@ class WaslClient(
     }
 
     fun cancelTransfer() {
+        isPaused = false
         activeJob?.cancel()
         _currentTransfer.value = _currentTransfer.value?.copy(status = "CANCELLED")
         sendControlMessage("CANCEL")

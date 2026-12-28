@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -17,6 +18,7 @@ import androidx.compose.ui.unit.sp
 import com.alking.wasl.network.DiscoveredDevice
 import com.alking.wasl.network.PAIRING_CODE_LENGTH
 import com.alking.wasl.network.WaslPorts
+import com.alking.wasl.network.normalizePairingCode
 
 /**
  * Pair by typing the short code the desktop shows, for when the camera cannot
@@ -60,7 +62,7 @@ fun ManualCodeScreen(
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             Text(
-                "افتح تطبيق وصل على الكمبيوتر واكتب الكود المكوّن من 8 أرقام المعروض بجانب رمز QR.",
+                "افتح تطبيق وصل على الكمبيوتر واكتب الكود المكوّن من 12 حرفًا ورقمًا المعروض بجانب رمز QR.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -107,16 +109,21 @@ fun ManualCodeScreen(
             OutlinedTextField(
                 value = code,
                 onValueChange = { input ->
-                    code = input.filter { it.isDigit() }.take(PAIRING_CODE_LENGTH)
+                    code = normalizePairingCode(input)
                 },
                 label = { Text("كود الاقتران") },
-                placeholder = { Text("12345678") },
+                placeholder = { Text("7K3M9QXV2B4D") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                keyboardOptions = KeyboardOptions(
+                    // Latin keyboard with no suggestions; the text itself stays visible.
+                    keyboardType = KeyboardType.Password,
+                    capitalization = KeyboardCapitalization.Characters,
+                    autoCorrectEnabled = false
+                ),
                 textStyle = MaterialTheme.typography.headlineSmall.copy(
                     fontFamily = FontFamily.Monospace,
                     textAlign = TextAlign.Center,
-                    letterSpacing = 6.sp
+                    letterSpacing = 2.sp
                 ),
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
@@ -130,7 +137,7 @@ fun ManualCodeScreen(
             ) { Text("اقتران", style = MaterialTheme.typography.labelLarge) }
 
             Text(
-                "الكود صالح 5 دقائق. إن انتهى، أعد فتح شاشة الاقتران على الكمبيوتر للحصول على كود جديد.",
+                "الكود صالح 5 دقائق ولجهاز واحد، ويتجدد تلقائيًا على شاشة الكمبيوتر. الشرطات اختيارية.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

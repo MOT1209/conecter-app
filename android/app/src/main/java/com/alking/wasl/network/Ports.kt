@@ -13,5 +13,15 @@ object WaslPorts {
     const val DATA = 50322
 }
 
-/** Length of the numeric code shown for typed pairing. */
-const val PAIRING_CODE_LENGTH = 8
+/** Length of the pairing code; matches PAIRING_CODE_LEN in the desktop's security.rs. */
+const val PAIRING_CODE_LENGTH = 12
+
+/**
+ * Clean up a typed code. The alphabet is Crockford base32, which has no I, L, O
+ * or U, so the look-alikes can be mapped back; separators are dropped.
+ */
+fun normalizePairingCode(input: String): String =
+    input.uppercase(java.util.Locale.ROOT)
+        .replace('O', '0').replace('I', '1').replace('L', '1')
+        .filter { it in "0123456789ABCDEFGHJKMNPQRSTVWXYZ" }
+        .take(PAIRING_CODE_LENGTH)
