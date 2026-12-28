@@ -101,7 +101,11 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest --no-daemon --stacktrace
+          # Says where the tests are stuck instead of only timing out.
+          (sleep 420; for p in $(pgrep -f 'Gradle Test Executor'); do jstack "$p"; done) &
+          timeout 480 ./gradlew testDebugUnitTest --no-daemon --stacktrace
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do timeout 60 ./gradlew testDebugUnitTest --rerun --tests '*ViewModelTest' > /tmp/o & g=$!
+            sleep 50; if kill -0 $g 2>/dev/null; then for p in $(pgrep -f 'Gradle Test Executor'); do jstack "$p"; done; exit 1; fi; tail -3 /tmp/o; done
 
   android-internet:
     name: Android (receives over the internet screen)
@@ -109,6 +113,8 @@ jobs:
     timeout-minutes: 30
     env:
       IMAGE: system-images;android-34;google_apis;x86_64
+      # avdmanager and the emulator otherwise look in different places on the runner.
+      ANDROID_AVD_HOME: /tmp/avd
     steps:
       - uses: actions/checkout@v4
 
@@ -141,9 +147,13 @@ jobs:
           TOOLS="$(dirname "$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -n1)")"
           yes | "$TOOLS/sdkmanager" --licenses > /dev/null || true
           "$TOOLS/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" platform-tools emulator "$IMAGE" > /dev/null
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$TOOLS/avdmanager" create avd -n phone -k "$IMAGE" -d pixel_6
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim \
             -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          sleep 5
+          cat "$RUNNER_TEMP/emulator.log"
+          kill -0 $! # still running
 
       - uses: gradle/actions/setup-gradle@v4
 
@@ -164,5 +174,5 @@ jobs:
       - name: What went wrong
         if: failure()
         run: |
-          "$ANDROID_HOME/platform-tools/adb" logcat -d | grep -iE "wasl|chromium|AndroidRuntime|TestRunner" | tail -150 || true
+          timeout 20 "$ANDROID_HOME/platform-tools/adb" logcat -d | grep -iE "wasl|chromium|AndroidRuntime|TestRunner" | tail -150 || true
           cat "$RUNNER_TEMP/site.log"; tail -30 "$RUNNER_TEMP/emulator.log"
