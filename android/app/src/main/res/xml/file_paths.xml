@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <!-- Only the downloaded update APK is ever shared, and only with the
-         system installer via a one-shot read grant. -->
+    <!-- Where the camera app puts a photo taken to be sent. -->
+    <cache-path name="camera" path="camera/" />
+    <!-- The downloaded update APK is only shared with the system installer,
+         via a one-shot read grant. -->
     <external-files-path name="updates" path="Download/" />
 </paths>

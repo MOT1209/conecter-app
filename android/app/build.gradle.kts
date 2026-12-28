@@ -28,6 +28,9 @@ android {
         // installed app version matches the artifact name.
         versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 3
         versionName = (project.findProperty("versionName") as String?) ?: "0.3.0"
+        // Wasl's web version, shown for sending over the internet.
+        val siteUrl = (project.findProperty("siteUrl") as String?) ?: "https://conecter-app.onrender.com"
+        buildConfigField("String", "SITE_URL", "\"$siteUrl\"")
     }
 
     signingConfigs {
@@ -90,6 +93,7 @@ dependencies {
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.activity.compose)
+  implementation(libs.androidx.webkit)
 
   // Arch Components
   implementation(libs.androidx.lifecycle.runtime.compose)

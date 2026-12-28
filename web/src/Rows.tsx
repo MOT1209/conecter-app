@@ -91,13 +91,24 @@ export function SaveButton({ transfers, className, children }: {
   transfers: Received[]; className: string; children: ReactNode;
 }) {
   const [started, setStarted] = useState(false);
+  const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (!started) return;
     const timer = setTimeout(() => setStarted(false), 3000);
     return () => clearTimeout(timer);
   }, [started]);
   return (
-    <button className={className} onClick={async () => setStarted(await save(transfers) === 'downloading')}>
+    <button className={className} disabled={saving} onClick={async () => {
+      setSaving(true);
+      try {
+        setStarted(await save(transfers) === 'downloading');
+      } catch (error) {
+        console.error('[save]', error);
+        alert(tr('تعذّر الحفظ. تأكد من وجود مساحة كافية ومن السماح بالتخزين.', 'Could not save. Check that there is enough space and that storage is allowed.'));
+      } finally {
+        setSaving(false);
+      }
+    }}>
       {started ? <><Check /> {tr('في التنزيلات', 'In Downloads')}</> : <><Download /> {children}</>}
     </button>
   );

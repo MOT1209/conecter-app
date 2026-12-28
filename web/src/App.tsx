@@ -8,6 +8,7 @@ import { shrink } from './lib/shrink.ts';
 import { Sources } from './Sources.tsx';
 import { isFinished, type Transfer } from './lib/transfers.ts';
 import { cannotDownload } from './lib/save.ts';
+import { inApp, setBusyInApp, shareInApp } from './lib/native.ts';
 import { GROUP_LANES, isGroup, newGroup } from './lib/group.ts';
 import { PAIR_LANES } from './lib/session.ts';
 import { GroupHost } from './GroupHost.tsx';
@@ -90,6 +91,7 @@ export function App() {
 
   // Closing the page interrupts the transfer, and loses what is not kept on disk.
   useEffect(() => {
+    setBusyInApp(busy);
     if (!busy) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     addEventListener('beforeunload', warn);
@@ -524,8 +526,8 @@ function Invite({ secret }: { secret: string }) {
       <Code secret={secret} />
       <input className="link" dir="ltr" readOnly value={url} aria-label={tr('رابط الاتصال', 'Connection link')} onFocus={e => e.target.select()} />
       <div className="actions">
-        {'share' in navigator && (
-          <button className="btn primary" onClick={() => navigator.share({ url }).catch(() => {})}>
+        {(inApp || 'share' in navigator) && (
+          <button className="btn primary" onClick={() => (inApp ? shareInApp(url) : navigator.share({ url }).catch(() => {}))}>
             <Share2 /> {tr('مشاركة الرابط', 'Share link')}
           </button>
         )}

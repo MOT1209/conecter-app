@@ -235,6 +235,7 @@ function AppInner() {
         onNavigate={setPage}
         connectedDevices={devices}
         onAddDevice={() => { setPage('dashboard'); }}
+        onInternet={() => invoke('open_internet').catch(err => toast('تعذّر فتح النافذة: ' + String(err), 'error'))}
       />
       <main className="app-content">
         {page === 'dashboard' && (

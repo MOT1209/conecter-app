@@ -1,6 +1,7 @@
 mod clipboard_sync;
 mod connection_manager;
 mod error;
+mod internet;
 mod network;
 mod security;
 
@@ -446,6 +447,7 @@ pub fn run() {
             remove_device,
             get_autostart_enabled,
             set_autostart_enabled,
+            internet::open_internet,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
