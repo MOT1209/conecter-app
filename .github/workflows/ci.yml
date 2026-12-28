@@ -101,11 +101,7 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          # Says where the tests are stuck instead of only timing out.
-          (sleep 420; for p in $(pgrep -f 'Gradle Test Executor'); do jstack "$p"; done) &
-          timeout 480 ./gradlew testDebugUnitTest --no-daemon --stacktrace
-          for i in $(seq 40); do timeout 60 ./gradlew testDebugUnitTest --rerun --tests '*ViewModelTest' > /tmp/o & g=$!
-            for t in $(seq 25); do kill -0 $g 2>/dev/null || break; sleep 2; done; if kill -0 $g 2>/dev/null; then for p in $(pgrep -f 'Gradle Test Executor'); do jstack "$p"; done; exit 1; fi; tail -3 /tmp/o; done
+          ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
   android-internet:
     name: Android (receives over the internet screen)
