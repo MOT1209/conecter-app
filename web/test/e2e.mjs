@@ -1,0 +1,92 @@
+// Two phones exchange files through the real server and real WebRTC.
+// Needs `npm run build` first and Playwright with Chromium available.
+// SHOTS=<dir> also saves screenshots.
+import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+
+const { chromium, devices } = createRequire(import.meta.url)('playwright');
+const PORT = 8093;
+const BASE = `http://localhost:${PORT}`;
+const shots = process.env.SHOTS;
+const server = spawn(process.execPath, ['server/main.ts'], { env: { ...process.env, PORT, ICE_SERVERS: '[]' } });
+server.stderr.pipe(process.stderr);
+await once(server.stdout, 'data');
+
+const browser = await chromium.launch();
+const sha = data => createHash('sha256').update(data).digest('hex');
+const errors = [];
+async function phone(name, options = {}) {
+  const context = await browser.newContext({ ...devices[name], ...options });
+  const page = await context.newPage();
+  page.on('pageerror', e => errors.push(`${name}: ${e}`));
+  page.on('console', m => { if (m.type() === 'error') errors.push(`${name}: ${m.text()}`); });
+  return page;
+}
+const shot = async (page, name) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true }); };
+const rows = (page, status) => page.locator(`.row[data-status="${status}"]`);
+
+try {
+  const a = await phone('Pixel 7');
+  const b = await phone('iPhone 14', { colorScheme: 'dark' });
+  await a.goto(BASE);
+  await shot(a, '1-home');
+
+  const video = randomBytes(40 * 1024 * 1024);
+  const photo = await a.locator('.wordmark').screenshot();
+  await a.locator('input[type=file]').setInputFiles([
+    { name: 'صورة العائلة.png', mimeType: 'image/png', buffer: photo },
+    { name: 'رحلة.bin', mimeType: 'application/octet-stream', buffer: video },
+  ]);
+  const link = await a.getByLabel('رابط الاتصال').inputValue();
+  await a.locator('.qr').waitFor();
+  await shot(a, '2-invite');
+
+  await b.goto(link);
+  await rows(b, 'offered').nth(1).waitFor();
+  await shot(b, '3-offer');
+  await b.getByRole('button', { name: 'قبول الكل' }).click();
+  await rows(b, 'done').nth(1).waitFor();
+  await rows(a, 'done').nth(1).waitFor();
+  await shot(b, '4-received');
+  await shot(a, '5-sent');
+
+  const saved = b.waitForEvent('download');
+  await rows(b, 'done').filter({ hasText: 'رحلة' }).getByRole('button', { name: 'حفظ' }).click();
+  assert.equal(sha(await readFile(await (await saved).path())), sha(video), 'content differs');
+  console.log('ok - phone to phone, 40 MB intact');
+
+  await b.locator('input[type=file]').setInputFiles({ name: 'رد.txt', mimeType: 'text/plain', buffer: Buffer.from('شكرًا') });
+  await rows(a, 'offered').getByRole('button', { name: 'قبول' }).click();
+  await rows(a, 'done').filter({ hasText: 'رد' }).waitFor();
+  console.log('ok - the other direction');
+
+  const c = await phone('Pixel 7');
+  await c.goto(link);
+  await c.getByText('هذا الرابط مستخدم بين جهازين').waitFor();
+  console.log('ok - a third device is refused');
+
+  await b.reload();
+  await b.getByText('الجهازان متصلان').waitFor();
+  await a.locator('input[type=file]').setInputFiles({ name: 'بعد.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  await rows(b, 'offered').getByRole('button', { name: 'قبول' }).click();
+  await rows(a, 'done').filter({ hasText: 'بعد' }).waitFor();
+  console.log('ok - reconnects after a reload');
+
+  await b.close();
+  await a.getByText('افتح هذا الرابط على الجهاز الآخر').waitFor();
+  console.log('ok - notices the other side leaving');
+
+  for (const page of [a, c]) {
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    assert.ok(overflow <= 0, `page overflows by ${overflow}px`);
+  }
+  assert.deepEqual(errors, []);
+  console.log('ok - no page errors');
+} finally {
+  await browser.close();
+  server.kill();
+}
