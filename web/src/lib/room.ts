@@ -4,6 +4,8 @@
  */
 export interface Room {
   id: string;
+  /** Where two saved devices see each other online. */
+  presenceId: string;
   seal(message: unknown): Promise<string>;
   /** Null when the message was not written by someone holding the link. */
   open(sealed: string): Promise<unknown>;
@@ -27,13 +29,16 @@ export async function openRoom(secret: string): Promise<Room> {
     name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(), info: new TextEncoder().encode(info),
   });
 
-  const idBits = await crypto.subtle.deriveBits(derive('wasl-web room id'), master, 128);
+  const idFor = async (info: string) =>
+    [...new Uint8Array(await crypto.subtle.deriveBits(derive(info), master, 128))]
+      .map(b => b.toString(16).padStart(2, '0')).join('');
   const key = await crypto.subtle.deriveKey(
     derive('wasl-web signaling key'), master, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'],
   );
 
   return {
-    id: [...new Uint8Array(idBits)].map(b => b.toString(16).padStart(2, '0')).join(''),
+    id: await idFor('wasl-web room id'),
+    presenceId: await idFor('wasl-web presence id'),
     async seal(message) {
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const plain = new TextEncoder().encode(JSON.stringify(message));

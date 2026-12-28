@@ -85,6 +85,16 @@ h2 { font-size: 20px; font-weight: 700; line-height: 1.5; }
 .home .note { max-width: 46ch; }
 @media (max-width: 480px) { .home .actions .btn { flex: 1 1 100%; } }
 
+/* ── Saved devices ── */
+.devices { display: grid; gap: 8px; margin-bottom: 24px; }
+.home .devices { margin-bottom: 0; }
+.devices ul { display: grid; gap: 8px; padding: 0; list-style: none; }
+.presence::before {
+  content: ''; display: inline-block; width: 8px; height: 8px; margin-inline-end: 6px;
+  border-radius: 50%; background: var(--line);
+}
+.presence.here::before, .presence.calling::before { background: var(--primary); }
+
 /* ── Connecting ── */
 .panel {
   display: grid; gap: 14px; justify-items: start;
@@ -114,6 +124,7 @@ h2 { font-size: 20px; font-weight: 700; line-height: 1.5; }
 .hint { margin-top: 8px; font-size: 14px; color: var(--muted); }
 .hint.error { color: var(--error); }
 .request { width: 100%; display: grid; gap: 12px; padding: 16px; border: 2px solid var(--primary); border-radius: 12px; }
+.status + .request { margin-bottom: 20px; }
 
 /* ── Other sources ── */
 .sources { display: flex; flex-wrap: wrap; gap: 8px; }

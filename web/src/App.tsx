@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Check, Copy, Download, File as FileIcon, FileAudio, FileImage, FileVideo, MessageSquareText, Plus, Send, Share2, Smartphone, X } from 'lucide-react';
+import { Check, Copy, Download, File as FileIcon, FileAudio, FileImage, FileVideo, MessageSquareText, Pencil, Plus, Send, Share2, Smartphone, Trash2, X } from 'lucide-react';
 import QRCode from 'qrcode';
 import { isSecret, newSecret } from './lib/room.ts';
 import { offerCode, parseCode, redeemCode, type JoinError, type Request } from './lib/code.ts';
@@ -10,8 +10,12 @@ import { isFinished, type Transfer } from './lib/transfers.ts';
 import { cannotDownload, canShare, save, share } from './lib/save.ts';
 import { useInstall } from './lib/install.ts';
 import { takeShared } from './lib/shared.ts';
+import type { PairState } from './lib/pairing.ts';
 import type { LinkState } from './lib/link.ts';
+import { loadDevices, storeDevices, withDevice, type Device } from './lib/devices.ts';
+import type { Presence } from '../server/presence.ts';
 import { useSession, useWakeLock } from './useSession.ts';
+import { usePresence } from './usePresence.ts';
 
 type Item = File | string;
 
@@ -23,11 +27,46 @@ const secretFromUrl = () => {
 export function App() {
   const [secret, setSecret] = useState(secretFromUrl);
   const [invited, setInvited] = useState(secret !== null);
-  const session = useSession(secret);
+  const [devices, setDevices] = useState(loadDevices);
+  const changeDevices = (next: Device[]) => { storeDevices(next); setDevices(next); };
+  const session = useSession(secret, device => changeDevices(withDevice(loadDevices(), device)));
   const { state, transfers, add } = session;
   const connected = state === 'connected';
   const busy = transfers.some(t => t.status === 'active' || t.status === 'queued');
   useWakeLock(connected);
+
+  const saved = devices.find(d => d.secret === secret);
+  /** We tapped a saved device and it has not answered yet. */
+  const [calling, setCalling] = useState(false);
+  useEffect(() => { if (connected) setCalling(false); }, [connected]);
+  const presence = usePresence(devices, calling ? secret : null, !connected);
+  const open = (device: Device, call: boolean) => {
+    if (secret) session.carry();
+    history.replaceState(null, '', '/');
+    setCalling(call);
+    setSecret(device.secret);
+  };
+
+  // A saved device calling while we are on the first page connects by itself.
+  // Not once something is picked: that may be meant for someone else.
+  const left = useRef<string | null>(null);
+  useEffect(() => {
+    if (left.current && presence[left.current] !== 'calling') left.current = null;
+    const caller = devices.find(d => presence[d.secret] === 'calling' && d.secret !== left.current);
+    if (!caller || secret) return;
+    let stale = false;
+    // With several tabs open one answers, preferably the one on screen.
+    const timer = setTimeout(() => {
+      const answer = () => { if (!stale) open(caller, false); };
+      if (!navigator.locks) { answer(); return; }
+      void navigator.locks.request('wasl-answer', { ifAvailable: true }, async lock => {
+        if (!lock) return;
+        answer();
+        await new Promise(resolve => setTimeout(resolve, 3000));
+      });
+    }, document.visibilityState === 'visible' ? 0 : 700);
+    return () => { stale = true; clearTimeout(timer); };
+  }, [presence, devices, secret]);
 
   useEffect(() => {
     const onHash = () => { setSecret(secretFromUrl()); setInvited(true); };
@@ -59,6 +98,8 @@ export function App() {
   const leave = () => {
     if (transfers.some(t => !isFinished(t)) && !confirm(tr('هناك ملفات لم يكتمل نقلها. هل تريد إنهاء الاتصال؟', 'Some items have not finished. End the connection?'))) return;
     history.replaceState(null, '', location.pathname);
+    left.current = secret; // or its unanswered call would pull us right back
+    setCalling(false);
     setSecret(null);
   };
 
@@ -75,11 +116,27 @@ export function App() {
               'This in-app browser may not save files. Copy the link and open it in Chrome or your phone’s browser first.')}
           </p>
         )}
-        {!secret ? <Home onFiles={start} /> : (
+        {!secret ? (
+          <Home onFiles={start} devices={devices} presence={presence} onOpen={device => open(device, true)} onChange={changeDevices} />
+        ) : (
           <>
             {connected
-              ? <p className="status" role="status">{tr('الجهازان متصلان. أبقِ هذه الصفحة مفتوحة حتى ينتهي النقل.', 'Connected. Keep this page open until the transfer finishes.')}</p>
-              : <Connect secret={secret} state={state} invited={invited} retry={session.retry} />}
+              ? (
+                <>
+                  <p className="status" role="status">
+                    {saved && <>{tr('متصل بجهاز', 'Connected to')} <bdi>{saved.name}</bdi>. </>}
+                    {saved ? tr('أبقِ هذه الصفحة مفتوحة حتى ينتهي النقل.', 'Keep this page open until the transfer finishes.')
+                      : tr('الجهازان متصلان. أبقِ هذه الصفحة مفتوحة حتى ينتهي النقل.', 'Connected. Keep this page open until the transfer finishes.')}
+                  </p>
+                  {!saved && <SaveDevice state={session.pairState} ask={session.askToSave} answer={session.answerSave} />}
+                </>
+              )
+              : <Connect secret={secret} state={state} invited={invited} retry={session.retry} saved={saved}>
+                  {devices.length > 0 && (
+                    <Devices devices={devices} presence={presence} onOpen={device => open(device, true)}
+                      title={tr('أو أرسل إلى جهاز محفوظ', 'Or send to a saved device')} />
+                  )}
+                </Connect>}
             {(connected || transfers.length > 0) && <TransferList {...session} connected={connected} onFiles={start} />}
           </>
         )}
@@ -103,11 +160,96 @@ function Wordmark({ state }: { state: LinkState | null }) {
   );
 }
 
-function Home({ onFiles }: { onFiles: (files: Item[]) => void }) {
+const PRESENCE: Record<Presence, string> = {
+  away: tr('وصل غير مفتوح عليه', 'Wasl is not open there'),
+  here: tr('جاهز الآن', 'Ready now'),
+  calling: tr('يتصل بك', 'Calling you'),
+};
+
+function Devices({ title, devices, presence, onOpen, onChange }: {
+  title: string; devices: Device[]; presence: Record<string, Presence>;
+  onOpen: (device: Device) => void; onChange?: (devices: Device[]) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const rename = (device: Device) => {
+    const name = prompt(tr('اسم الجهاز', 'Device name'), device.name)?.trim().slice(0, 40);
+    if (name) onChange!(devices.map(d => (d === device ? { ...d, name } : d)));
+  };
+  const forget = (device: Device) => {
+    if (confirm(tr(`حذف «${device.name}» من أجهزتك المحفوظة؟`, `Remove “${device.name}” from your saved devices?`))) {
+      onChange!(devices.filter(d => d !== device));
+    }
+  };
+  return (
+    <section className="devices">
+      <div className="bulk">
+        <h2>{title}</h2>
+        {onChange && (
+          <button className="btn quiet" onClick={() => setEditing(!editing)}>{editing ? tr('تم', 'Done') : tr('تعديل', 'Edit')}</button>
+        )}
+      </div>
+      <ul>
+        {devices.map(device => {
+          const state = presence[device.secret] ?? 'away';
+          return (
+            <li className="row" key={device.id}>
+              <div className="about">
+                <bdi className="name">{device.name}</bdi>
+                <span className={`meta presence ${state}`}>{PRESENCE[state]}</span>
+              </div>
+              <div className="tools">
+                {editing ? (
+                  <>
+                    <button className="btn icon" onClick={() => rename(device)} aria-label={`${tr('تغيير اسم', 'Rename')} ${device.name}`}><Pencil /></button>
+                    <button className="btn icon" onClick={() => forget(device)} aria-label={`${tr('حذف', 'Remove')} ${device.name}`}><Trash2 /></button>
+                  </>
+                ) : (
+                  <button className={`btn ${state === 'away' ? '' : 'primary'}`} onClick={() => onOpen(device)}
+                    aria-label={`${tr('اتصال بجهاز', 'Connect to')} ${device.name}`}>{tr('اتصال', 'Connect')}</button>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function SaveDevice({ state, ask, answer }: { state: PairState; ask: () => void; answer: (yes: boolean) => void }) {
+  if (state === 'asking') {
+    return (
+      <div className="request" role="alert">
+        <strong>{tr('يريد الطرف الآخر أن تحفظا جهازيكما، لتتصلا لاحقًا بضغطة واحدة. هل توافق؟', 'The other side wants you both to save each other, to connect with one tap next time. OK?')}</strong>
+        <span className="note">{tr('وافق فقط إن كنت تعرف صاحب الجهاز. تستطيع حذفه متى شئت.', 'Agree only if you know whose device it is. You can remove it anytime.')}</span>
+        <div className="actions">
+          <button className="btn primary" onClick={() => answer(true)}>{tr('حفظ الجهاز', 'Save device')}</button>
+          <button className="btn" onClick={() => answer(false)}>{tr('ليس الآن', 'Not now')}</button>
+        </div>
+      </div>
+    );
+  }
+  if (state === 'asked') return <p className="hint" role="status">{tr('بانتظار موافقة الطرف الآخر على الحفظ…', 'Waiting for the other side to agree…')}</p>;
+  if (state === 'saved') return <p className="hint" role="status">{tr('حُفظ الجهاز. ستجده في الصفحة الأولى في المرة القادمة.', 'Device saved. Find it on the first page next time.')}</p>;
+  return (
+    <div>
+      <button className="btn" onClick={ask}><Smartphone /> {tr('حفظ هذا الجهاز للمرات القادمة', 'Save this device for next time')}</button>
+      {state === 'declined' && <p className="hint">{tr('لم يوافق الطرف الآخر على الحفظ.', 'The other side did not agree.')}</p>}
+    </div>
+  );
+}
+
+function Home({ onFiles, devices, presence, onOpen, onChange }: {
+  onFiles: (files: Item[]) => void; devices: Device[]; presence: Record<string, Presence>;
+  onOpen: (device: Device) => void; onChange: (devices: Device[]) => void;
+}) {
   const { install, manual } = useInstall();
   return (
     <section className="home">
       <p className="lead">{tr('أرسل صورك وفيديوهاتك وأي ملف من جهازك إلى أي جهاز، مهما كانت المسافة.', 'Send photos, videos and any file from your device to any other, near or far.')}</p>
+      {devices.length > 0 && (
+        <Devices title={tr('أجهزتك', 'Your devices')} devices={devices} presence={presence} onOpen={onOpen} onChange={onChange} />
+      )}
       <div className="actions">
         <PickFiles className="btn primary big" onFiles={onFiles}>{tr('اختيار ملفات للإرسال', 'Choose files to send')}</PickFiles>
         <button className="btn big" onClick={() => onFiles([])}>{tr('استقبال ملفات', 'Receive files')}</button>
@@ -125,6 +267,7 @@ function Home({ onFiles }: { onFiles: (files: Item[]) => void }) {
           <li>{tr('تنتقل الملفات مشفّرة بين الجهازين، ولا تُحفظ على خادمنا.', 'Files travel encrypted between the two devices and are not stored on our server.')}</li>
           <li>{tr('لا يصل إليك أي ملف قبل أن توافق عليه. النصوص والروابط تصل مباشرة.', 'No file reaches you until you accept it. Texts and links arrive right away.')}</li>
           <li>{tr('من يملك الرابط يستطيع الاتصال بك، فأرسله لمن تريد فقط. أما الرقم القصير فيعمل مرة واحدة ولا يتصل أحد به إلا بموافقتك.', 'Anyone with the link can connect to you, so share it only with the right person. The short code works once, and only if you allow it.')}</li>
+          <li>{tr('الأجهزة المحفوظة تتصل بك دون سؤال ما دامت الصفحة الأولى مفتوحة، فاحفظ أجهزة من تثق بهم فقط.', 'Saved devices connect without asking while your first page is open, so save only devices you trust.')}</li>
           <li>{tr('يتصل جهازان فقط في كل مرة، وقد يرى كل منهما عنوان شبكة الآخر (IP).', 'Only two devices connect at a time, and each may see the other’s network address (IP).')}</li>
         </ul>
       </details>
@@ -199,8 +342,8 @@ const PROBLEMS: Partial<Record<LinkState, [title: string, help: string]>> = {
   ],
 };
 
-function Connect({ secret, state, invited, retry }: {
-  secret: string; state: LinkState; invited: boolean; retry: () => void;
+function Connect({ secret, state, invited, retry, saved, children }: {
+  secret: string; state: LinkState; invited: boolean; retry: () => void; saved?: Device; children: ReactNode;
 }) {
   const problem = PROBLEMS[state];
   if (problem) {
@@ -216,7 +359,17 @@ function Connect({ secret, state, invited, retry }: {
   if (state === 'linking' || state === 'joining') {
     return <p className="status" role="status">{tr('جارٍ وصل الجهازين…', 'Connecting the devices…')}</p>;
   }
+  // The secret of a saved device lasts, so it is never shown as a link or QR.
+  if (saved) {
+    return (
+      <section className="panel" role="status">
+        <h2>{tr('في انتظار', 'Waiting for')} <bdi>{saved.name}</bdi></h2>
+        <p>{tr('افتح وصل على ذلك الجهاز، وسيتصل الجهازان وحدهما.', 'Open Wasl on that device and the two connect on their own.')}</p>
+      </section>
+    );
+  }
   return (
+    <>
     <section className="panel invite">
       <h2>{invited ? tr('في انتظار الجهاز الآخر', 'Waiting for the other device') : tr('افتح هذا الرابط على الجهاز الآخر', 'Open this link on the other device')}</h2>
       {invited
@@ -224,6 +377,8 @@ function Connect({ secret, state, invited, retry }: {
         : <p>{tr('وجّه كاميرا الهاتف الآخر إلى الرمز، أو أرسل الرابط في أي محادثة.', 'Point the other phone’s camera at the code, or send the link in any chat.')}</p>}
       <Invite secret={secret} />
     </section>
+    {!invited && children}
+    </>
   );
 }
 

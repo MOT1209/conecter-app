@@ -8,6 +8,7 @@ export default defineConfig({
     proxy: {
       '/signal': { target: 'ws://localhost:8080', ws: true },
       '/code': { target: 'ws://localhost:8080', ws: true },
+      '/presence': { target: 'ws://localhost:8080', ws: true },
       '/config.json': 'http://localhost:8080',
     },
   },
