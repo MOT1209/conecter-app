@@ -55,10 +55,10 @@ class InternetActivityTest {
             assertTrue(link, link.startsWith(BuildConfig.SITE_URL + "/#"))
 
             js(app, "location.href = '$link'")
-            until(app, "!!document.querySelector('.row[data-status=offered] button')")
-            js(app, "document.querySelector('.row[data-status=offered] button').click()")
-            until(app, "!!document.querySelector('.row[data-status=done] button')")
-            js(app, "document.querySelector('.row[data-status=done] button').click()")
+            until(app, "!!document.querySelector('.row[data-status=offered] .primary')")
+            js(app, "document.querySelector('.row[data-status=offered] .primary').click()")
+            until(app, "!!document.querySelector('.row[data-status=done] .primary')")
+            js(app, "document.querySelector('.row[data-status=done] .primary').click()")
 
             val saved = waitFor("the file in Downloads") { download("تجربة.bin") }
             assertEquals(2_000_000, saved.size)
