@@ -13,7 +13,7 @@ on:
         description: "وسم الإصدار كـ pre-release"
         required: false
         type: boolean
-        default: true
+        default: false
 
 concurrency:
   group: release-${{ github.ref_name }}-${{ github.event.inputs.tag }}
@@ -174,11 +174,22 @@ jobs:
 
       - name: Build Tauri bundles
         working-directory: desktop
+        shell: bash
         env:
-          # Signs the updater artifacts so installed apps accept the update.
+          # Optional: signs the updater artifacts so installed apps accept the
+          # update. Without it the installers are still built, but desktop apps
+          # cannot update themselves to this release.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npx tauri build --target ${{ matrix.rust-target }}
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            npx tauri build --target ${{ matrix.rust-target }}
+          else
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set — building without desktop self-update."
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            echo '{"bundle":{"createUpdaterArtifacts":false}}' > unsigned.conf.json
+            npx tauri build --target ${{ matrix.rust-target }} --config unsigned.conf.json
+          fi
 
       - name: Stage renamed installers (Windows)
         if: runner.os == 'Windows'
@@ -191,7 +202,11 @@ jobs:
 
           # The NSIS installer's detached minisign signature — this is what the
           # updater verifies before applying an update.
-          SIG_SRC="$(ls "$B"/nsis/*-setup.exe.sig | head -n1)"
+          SIG_SRC="$(ls "$B"/nsis/*-setup.exe.sig 2>/dev/null | head -n1 || true)"
+          if [ -z "$SIG_SRC" ]; then
+            echo "No updater signature; skipping latest.json."
+            exit 0
+          fi
           cp "$SIG_SRC" "dist/Wasl-${VERSION}_x64-setup.exe.sig"
 
           # Manifest the installed apps poll. The updater endpoint is
@@ -200,7 +215,7 @@ jobs:
           # and self-updates only once a stable build supersedes it.
           SIG="$(cat "$SIG_SRC")"
           NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          URL="https://github.com/MOT1209/wasl-releases/releases/download/v${VERSION}/Wasl-${VERSION}_x64-setup.exe"
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/Wasl-${VERSION}_x64-setup.exe"
           cat > dist/latest.json <<EOF
           {
             "version": "${VERSION}",
@@ -256,21 +271,14 @@ jobs:
             echo "Wasl $TAG" > notes.md
           fi
 
-      # Published to the PUBLIC releases repo: the source repo is private, and
-      # auto-update needs download URLs reachable without a token.
+      # Published in this repository. It must stay public: the apps look for
+      # updates and download them without a token.
       - uses: softprops/action-gh-release@v2
         with:
-          repository: MOT1209/wasl-releases
-          token: ${{ secrets.RELEASES_REPO_TOKEN }}
           tag_name: ${{ needs.meta.outputs.tag }}
           name: Wasl ${{ needs.meta.outputs.version }}
           body_path: notes.md
           generate_release_notes: false
           prerelease: ${{ needs.meta.outputs.prerelease == 'true' }}
           fail_on_unmatched_files: true
-          files: |
-            artifacts/Wasl-*.apk
-            artifacts/Wasl-*.msi
-            artifacts/Wasl-*-setup.exe
-            artifacts/Wasl-*-setup.exe.sig
-            artifacts/latest.json
+          files: artifacts/*

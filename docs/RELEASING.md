@@ -15,9 +15,8 @@
 | `ANDROID_KEYSTORE_PASSWORD` | كلمة مرور الـ store (من `android/keystore.properties` المحلي) |
 | `ANDROID_KEY_PASSWORD` | كلمة مرور المفتاح |
 | `ANDROID_KEY_ALIAS` | `devicelink` |
-| `TAURI_SIGNING_PRIVATE_KEY` | مفتاح minisign الخاص لتوقيع حِزَم التحديث (`npx tauri signer generate`)؛ المفتاح العام مثبَّت في `desktop/src-tauri/tauri.conf.json` تحت `plugins.updater.pubkey` |
+| `TAURI_SIGNING_PRIVATE_KEY` | **اختياري.** بدونه تُبنى المثبّتات لكن بلا تحديث ذاتي لسطح المكتب. مفتاح minisign الخاص لتوقيع حِزَم التحديث (`npx tauri signer generate`)؛ المفتاح العام مثبَّت في `desktop/src-tauri/tauri.conf.json` تحت `plugins.updater.pubkey` |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | كلمة مرور مفتاح minisign أعلاه |
-| `RELEASES_REPO_TOKEN` | توكن يملك صلاحية `contents:write` على مستودع النشر العام `MOT1209/wasl-releases` |
 
 ترميز الـ keystore:
 
@@ -53,13 +52,12 @@ base64 -w0 ~/.devicelink/devicelink-release.jks
    ```
 
 3. تابع تبويب **Actions**. خلال ~10–15 دقيقة يظهر الإصدار على صفحة Releases
-   الخاصة بمستودع النشر العام
-   [`MOT1209/wasl-releases`](https://github.com/MOT1209/wasl-releases/releases)
-   (المستودع المصدري خاص، وروابط التحديث الذاتي يجب أن تكون بلا توكن) ومعه:
+   في [هذا المستودع](https://github.com/MOT1209/conecter-app/releases)
+   (يجب أن يبقى عاماً، لأن التطبيقين يفحصان التحديثات بلا توكن) ومعه:
    - `Wasl-0.2.1.apk`
    - `Wasl-0.2.1_x64_en-US.msi`
    - `Wasl-0.2.1_x64-setup.exe`
-   - `Wasl-0.2.1_x64-setup.exe.sig` + `latest.json` — يقرؤهما محدِّث سطح المكتب
+   - `Wasl-0.2.1_x64-setup.exe.sig` + `latest.json` — يقرؤهما محدِّث سطح المكتب (عند وجود مفتاح minisign فقط)
 
    وسم يحوي `-` (مثل `v0.2.1-rc1`) يُنشر كـ **pre-release**. الـ pre-release
    يُثبَّت يدوياً فقط ولا يُحدِّث نفسه ذاتياً: نقطة المحدِّث هي
@@ -75,9 +73,8 @@ base64 -w0 ~/.devicelink/devicelink-release.jks
   («مزيد من المعلومات → تشغيل على أي حال»). توقيع الكود يحتاج شهادة مدفوعة.
 - APK يحتاج تفعيل «تثبيت تطبيقات غير معروفة» على الهاتف.
 - **التحديث الذاتي مفعّل**: سطح المكتب عبر `tauri-plugin-updater` (يقرأ `latest.json`
-  الموقّع بـ minisign)، وأندرويد يفحص أحدث إصدار على `wasl-releases` وينزّل
+  الموقّع بـ minisign)، وأندرويد يفحص أحدث إصدار في هذا المستودع وينزّل
   الـ APK الجديد ثم يسلّمه لمثبّت النظام (يجب أن يحمل نفس مفتاح التوقيع).
-- `GITHUB_TOKEN` التلقائي يكفي لقراءة المستودع؛ النشر إلى `wasl-releases`
-  يستخدم `RELEASES_REPO_TOKEN`.
+- `GITHUB_TOKEN` التلقائي يكفي للنشر.
 
 </div>

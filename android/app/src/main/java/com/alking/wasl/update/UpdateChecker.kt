@@ -17,9 +17,9 @@ import java.net.URL
 
 private const val TAG = "UpdateChecker"
 
-/** Public releases repo — the source repo is private, binaries live here. */
+/** Releases are published in the source repo, which must stay public for this to work. */
 private const val LATEST_RELEASE_API =
-    "https://api.github.com/repos/MOT1209/wasl-releases/releases/latest"
+    "https://api.github.com/repos/MOT1209/conecter-app/releases/latest"
 
 data class AvailableUpdate(
     val version: String,
