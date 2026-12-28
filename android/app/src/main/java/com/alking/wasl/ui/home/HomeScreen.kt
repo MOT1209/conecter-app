@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.alking.wasl.network.DiscoveredDevice
 import com.alking.wasl.network.TransferState
 import com.alking.wasl.theme.*
+import com.alking.wasl.ui.history.recentTransfers
 
 /* ── Status Badge ── */
 @Composable
@@ -401,10 +402,12 @@ fun HomeScreen(
                     }
                 }
             } else {
-                val recent = history.takeLast(5).asReversed()
+                // The database already returns newest-first; asking for the
+                // first five keeps the newest rows (takeLast took the oldest).
+                val recent = recentTransfers(history)
                 items(
                     count = recent.size,
-                    key = { i -> (recent[i]["transfer_id"] as? String) ?: (recent[i]["file_name"] as? String) ?: i },
+                    key = { i -> (recent[i]["id"] as? String) ?: (recent[i]["file_name"] as? String) ?: i },
                 ) { i -> HistoryRow(recent[i]) }
             }
         }

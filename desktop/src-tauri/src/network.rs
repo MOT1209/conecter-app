@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_opener::OpenerExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -20,7 +21,7 @@ use tokio_tungstenite::tungstenite::protocol::Message;
 use uuid::Uuid;
 
 use crate::clipboard_sync::CLIPBOARD_MANAGER;
-use crate::connection_manager::{TransportType, CONNECTION_MANAGER};
+use crate::connection_manager::{PairingStatus, TransportType, CONNECTION_MANAGER};
 use crate::error::{lock, AppError, AppResult};
 use crate::security;
 
@@ -36,6 +37,14 @@ const PROGRESS_FLUSH_INTERVAL: Duration = Duration::from_millis(500);
 const PROGRESS_FLUSH_DELTA: f64 = 0.10;
 /// Largest chunk we will ever buffer from the wire.
 const MAX_CHUNK_BYTES: usize = 4 * 1024 * 1024;
+/// Largest file we are willing to accept, independent of what the sender claims.
+const MAX_TRANSFER_BYTES: u64 = 20 * 1024 * 1024 * 1024;
+/// A data-channel connection must complete TLS and send its preamble within this.
+const DATA_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often the frame reader wakes up to re-check PAUSE/CANCEL while idle.
+const DATA_IDLE_POLL: Duration = Duration::from_millis(200);
+/// Cap on simultaneous data-channel connections (slowloris containment).
+const MAX_DATA_CONNECTIONS: usize = 16;
 
 // ─── Public Data Types ────────────────────────────────────────────────────────
 
@@ -131,6 +140,11 @@ lazy_static::lazy_static! {
     static ref ACTIVE_TRANSFER_STATUS: Arc<Mutex<HashMap<String, String>>> =
         Arc::new(Mutex::new(HashMap::new()));
 
+    /// Bounds how many data-channel connections may be in flight at once, so a
+    /// flood of half-open sockets cannot exhaust tasks/sockets.
+    static ref DATA_CONN_LIMIT: tokio::sync::Semaphore =
+        tokio::sync::Semaphore::new(MAX_DATA_CONNECTIONS);
+
     static ref DB_PATH: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
     /// Populated once a transfer is APPROVED, consumed by the TCP receiver.
@@ -163,8 +177,8 @@ lazy_static::lazy_static! {
     static ref AUTH_ATTEMPTS: Arc<Mutex<HashMap<String, (u32, Instant)>>> =
         Arc::new(Mutex::new(HashMap::new()));
 
-    /// Short pairing code shown in the UI for phones that cannot scan the QR,
-    /// with the moment it was issued. Valid for PAIRING_CODE_TTL.
+    /// Pairing code carried in the QR and shown for typing, with the moment it was
+    /// issued. Valid for PAIRING_CODE_TTL, and for enrolling a single phone.
     static ref PAIRING_CODE: Arc<Mutex<Option<(String, Instant)>>> = Arc::new(Mutex::new(None));
 
     /// (device_id, device_name, data_port) echoed back when a phone pairs by code.
@@ -177,10 +191,10 @@ pub fn set_pairing_identity(device_id: &str, device_name: &str, data_port: u16) 
     *lock(&PAIRING_IDENTITY) = (device_id.to_string(), device_name.to_string(), data_port);
 }
 
-/// How long a manually-typed pairing code stays valid.
+/// How long a pairing code stays valid.
 const PAIRING_CODE_TTL: Duration = Duration::from_secs(300);
 
-/// Issue (or reuse) the short pairing code. Regenerates once expired.
+/// Issue (or reuse) the pairing code. Regenerates once expired.
 pub fn pairing_code() -> AppResult<String> {
     let mut slot = lock(&PAIRING_CODE);
     if let Some((code, issued)) = slot.as_ref() {
@@ -188,14 +202,7 @@ pub fn pairing_code() -> AppResult<String> {
             return Ok(code.clone());
         }
     }
-    // 8 digits from the system RNG — short enough to type, and only useful
-    // within the TTL against a peer that must also prove it holds the cert.
-    use ring::rand::SecureRandom;
-    let mut buf = [0u8; 4];
-    ring::rand::SystemRandom::new()
-        .fill(&mut buf)
-        .map_err(|_| AppError::Security("system RNG unavailable".into()))?;
-    let code = format!("{:08}", u32::from_be_bytes(buf) % 100_000_000);
+    let code = security::random_pairing_code()?;
     *slot = Some((code.clone(), Instant::now()));
     Ok(code)
 }
@@ -206,6 +213,22 @@ fn active_pairing_code() -> Option<String> {
     slot.as_ref()
         .filter(|(_, issued)| issued.elapsed() < PAIRING_CODE_TTL)
         .map(|(code, _)| code.clone())
+}
+
+/// Check a phone's pairing proof against the active code, and burn the code when
+/// it matches so it cannot enrol a second device.
+fn consume_pairing_proof(challenge: &str, device_id: &str, public_key: &str, proof: &str) -> bool {
+    let mut slot = lock(&PAIRING_CODE);
+    let Some((code, issued)) = slot.as_ref() else { return false };
+    if issued.elapsed() >= PAIRING_CODE_TTL
+        || !security::verify_phone_pairing_proof(
+            code, challenge, device_id, public_key, &tls_fingerprint(), proof,
+        )
+    {
+        return false;
+    }
+    *slot = None;
+    true
 }
 
 /// A control connection with no traffic for this long is considered dead.
@@ -282,13 +305,55 @@ pub fn init_db() -> AppResult<()> {
             last_seen        INTEGER NOT NULL DEFAULT 0,
             connection_count INTEGER NOT NULL DEFAULT 0
         );
+
+        CREATE TABLE IF NOT EXISTS settings (
+            key   TEXT PRIMARY KEY,
+            value INTEGER NOT NULL
+        );
         ",
     )?;
 
     // The trust store (keys, trusted/blocked flags) must outlive the process:
     // a restart used to reset TOFU key-pinning and unblock blocked devices.
     CONNECTION_MANAGER.init_persistence(&path_str);
+
+    // Likewise the clipboard switches: they used to turn themselves back on at
+    // every launch.
+    if let Some(v) = read_flag(&conn, CLIPBOARD_ENABLED_KEY) {
+        CLIPBOARD_MANAGER.set_enabled(v);
+    }
+    if let Some(v) = read_flag(&conn, CLIPBOARD_AUTO_KEY) {
+        CLIPBOARD_MANAGER.set_auto_sync(v);
+    }
     Ok(())
+}
+
+const CLIPBOARD_ENABLED_KEY: &str = "clipboard_enabled";
+const CLIPBOARD_AUTO_KEY: &str = "clipboard_auto_sync";
+
+fn read_flag(conn: &Connection, key: &str) -> Option<bool> {
+    conn.query_row("SELECT value FROM settings WHERE key = ?1", params![key], |r| {
+        r.get::<_, i64>(0)
+    })
+    .ok()
+    .map(|v| v != 0)
+}
+
+fn write_flag(conn: &Connection, key: &str, value: bool) -> rusqlite::Result<usize> {
+    conn.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+        params![key, value as i64],
+    )
+}
+
+pub fn set_clipboard_enabled(enabled: bool) {
+    CLIPBOARD_MANAGER.set_enabled(enabled);
+    with_db(|conn| write_flag(conn, CLIPBOARD_ENABLED_KEY, enabled));
+}
+
+pub fn set_clipboard_auto_sync(auto: bool) {
+    CLIPBOARD_MANAGER.set_auto_sync(auto);
+    with_db(|conn| write_flag(conn, CLIPBOARD_AUTO_KEY, auto));
 }
 
 fn with_db<F, T>(f: F) -> Option<T>
@@ -649,6 +714,15 @@ async fn handle_control_connection(tls: TlsServerStream, peer_ip: String) {
                     continue;
                 }
                 println!("[WS] link shared from {device_id}: {url}");
+                // Open it here rather than in the frontend: the scheme is already
+                // restricted to http(s), and the frontend only showed a toast, so
+                // "share link" from the phone did nothing on the PC.
+                let app = lock(&APP_HANDLE).clone();
+                if let Some(handle) = app {
+                    if let Err(e) = handle.opener().open_url(url.clone(), None::<&str>) {
+                        eprintln!("[WS] could not open shared link: {e}");
+                    }
+                }
                 emit("link-shared", json!({ "url": url, "device_id": device_id }));
                 let ack = json!({ "type": "LINK_SHARE_ACK", "status": "ok", "url": url });
                 let _ = outbox.send(Message::Text(ack.to_string()));
@@ -661,13 +735,20 @@ async fn handle_control_connection(tls: TlsServerStream, peer_ip: String) {
     // ── Disconnected ──────────────────────────────────────────────────────────
     drop(outbox);
     writer.abort();
-    lock(&CONNECTED_ANDROIDS).retain(|d| d.id != device_id);
-    CONNECTION_MANAGER.disconnect_device(&device_id);
-    emit("device-disconnected", json!({ "device_id": device_id }));
+    close_session(&device_id, &token);
     println!("[WS] device disconnected: {device_id} ({peer_ip})");
 }
 
-/// Prove to a pairing phone that we hold the short code, without ever sending
+/// Clean up after one control connection. The phone may already be back on a newer
+/// one, so only state belonging to this session's token is touched.
+fn close_session(device_id: &str, token: &str) {
+    lock(&CONNECTED_ANDROIDS).retain(|d| d.session_token != token);
+    if CONNECTION_MANAGER.end_session(device_id, token) {
+        emit("device-disconnected", json!({ "device_id": device_id }));
+    }
+}
+
+/// Prove to a pairing phone that we hold the code, without ever sending
 /// the code itself. The HMAC covers the phone's nonce *and* our certificate
 /// fingerprint, so a man in the middle that swapped the certificate cannot
 /// produce a value the phone will accept.
@@ -678,21 +759,15 @@ fn build_pair_code_proof(nonce: &str) -> serde_json::Value {
             "error": "لا يوجد كود اقتران فعّال — اعرض الكود في تطبيق الكمبيوتر"
         });
     };
-    if nonce.len() < 16 {
+    if nonce.len() != 64 || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
         return json!({ "type": "PAIR_CODE_ERROR", "error": "nonce غير صالح" });
     }
 
     let fingerprint = tls_fingerprint();
-    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, code.as_bytes());
-    let mut message = String::with_capacity(nonce.len() + fingerprint.len());
-    message.push_str(nonce);
-    message.push_str(&fingerprint);
-    let tag = ring::hmac::sign(&key, message.as_bytes());
-
     let (device_id, device_name, data_port) = lock(&PAIRING_IDENTITY).clone();
     json!({
         "type": "PAIR_CODE_PROOF",
-        "hmac": hex::encode(tag.as_ref()),
+        "hmac": security::desktop_pairing_proof(&code, nonce, &fingerprint),
         "device_id": device_id,
         "device_name": device_name,
         "data_port": data_port,
@@ -761,21 +836,38 @@ where
         return None;
     }
 
-    // Known-key check: a device id may not change its public key.
-    if !CONNECTION_MANAGER.bind_or_check_key(&device_id, &public_key) {
-        eprintln!("[Auth] public key mismatch for {device_id} — possible impersonation");
-        emit(
-            "security-alert",
-            json!({ "message": format!("مفتاح مختلف لجهاز معروف: {device_name}") }),
-        );
-        return None;
-    }
-
-    CONNECTION_MANAGER.register_device(&device_id, &device_name, &platform);
-
     if CONNECTION_MANAGER.is_blocked(&device_id) {
         eprintln!("[Auth] blocked device rejected: {device_id}");
         return None;
+    }
+
+    // The signature only proves the peer owns *a* key; anyone on the network can
+    // generate one. Authorisation comes from having paired: either right now, by
+    // proving knowledge of the code on our screen, or earlier with this same key.
+    let proof = parsed["pairing_proof"].as_str().unwrap_or("");
+    if !proof.is_empty() && consume_pairing_proof(challenge, &device_id, &public_key, proof) {
+        if !CONNECTION_MANAGER.pair_device(&device_id, &device_name, &platform, &public_key) {
+            return None;
+        }
+        println!("[Auth] paired {device_name} ({device_id})");
+    } else {
+        match CONNECTION_MANAGER.check_paired(&device_id, &public_key) {
+            PairingStatus::Paired => {
+                CONNECTION_MANAGER.register_device(&device_id, &device_name, &platform);
+            }
+            status => {
+                eprintln!("[Auth] {device_id} @ {peer_ip} refused: {status:?}");
+                if status == PairingStatus::KeyMismatch {
+                    emit(
+                        "security-alert",
+                        json!({ "message": format!("مفتاح مختلف لجهاز معروف: {device_name}") }),
+                    );
+                }
+                let refused = json!({ "type": "AUTH_FAILED", "reason": "PAIRING_REQUIRED" });
+                let _ = write.send(Message::Text(refused.to_string())).await;
+                return None;
+            }
+        }
     }
 
     let session = CONNECTION_MANAGER.create_session(&device_id, TransportType::LocalWiFi)?;
@@ -800,7 +892,10 @@ where
         "session_token": session.token,
         "expires_at": session.expires_at,
     });
-    write.send(Message::Text(ok.to_string())).await.ok()?;
+    if write.send(Message::Text(ok.to_string())).await.is_err() {
+        close_session(&device_id, &session.token);
+        return None;
+    }
 
     println!("[Auth] {device_name} ({device_id}) authenticated from {peer_ip}");
     emit(
@@ -838,6 +933,34 @@ async fn handle_transfer_request(
     let file_name = file["file_name"].as_str().unwrap_or("unknown").to_string();
     let file_size = file["file_size"].as_u64().unwrap_or(0);
     let checksum = file["checksum_sha256"].as_str().unwrap_or("").to_string();
+
+    // A declared size of 0 would disable the receiver's "did not exceed the
+    // declared size" guard, and an absurd size is a disk-fill attempt. Reject
+    // both before the user is ever prompted.
+    if file_size == 0 || file_size > MAX_TRANSFER_BYTES {
+        let reason = if file_size == 0 { "empty_file" } else { "file_too_large" };
+        eprintln!("[WS] rejected transfer '{transfer_id}': {reason} ({file_size} bytes)");
+        log_transfer(&transfer_id, &file_name, file_size, "INCOMING", "REJECTED", 0.0);
+        if file_size > MAX_TRANSFER_BYTES {
+            emit(
+                "security-alert",
+                json!({ "message": "طلب نقل يتجاوز الحد الأقصى المسموح — تم الرفض" }),
+            );
+        }
+        let response = json!({
+            "type": "TRANSFER_RESPONSE",
+            "timestamp": chrono::Utc::now().timestamp_millis(),
+            "payload": {
+                "transfer_id": transfer_id,
+                "accepted": false,
+                "error": reason,
+                "bytes_received": 0
+            }
+        });
+        let _ = outbox.send(Message::Text(response.to_string()));
+        return;
+    }
+
     let device_name = CONNECTION_MANAGER
         .device_name(device_id)
         .unwrap_or_else(|| device_id.to_string());
@@ -999,6 +1122,21 @@ fn handle_clipboard_sync(
     }
 }
 
+/// Push clipboard text to every connected phone. Also remembers it as the last
+/// clipboard value so the polling watcher does not echo it a second time.
+pub fn broadcast_clipboard(text: &str) {
+    *lock(&LAST_CLIPBOARD) = text.to_string();
+    let msg = json!({
+        "type": "CLIPBOARD_SYNC",
+        "timestamp": chrono::Utc::now().timestamp_millis(),
+        "payload": { "content": text, "content_type": "text" }
+    })
+    .to_string();
+    for device in lock(&CONNECTED_ANDROIDS).iter() {
+        let _ = device.outbox.send(Message::Text(msg.clone()));
+    }
+}
+
 /// Watch the desktop's own clipboard and push changes to every connected phone
 /// while auto-sync is on. There is no OS change event, so poll gently.
 pub fn spawn_clipboard_watcher(handle: AppHandle) {
@@ -1015,18 +1153,7 @@ pub fn spawn_clipboard_watcher(handle: AppHandle) {
             if *lock(&LAST_CLIPBOARD) == text {
                 continue;
             }
-            *lock(&LAST_CLIPBOARD) = text.clone();
-
-            let msg = json!({
-                "type": "CLIPBOARD_SYNC",
-                "timestamp": chrono::Utc::now().timestamp_millis(),
-                "payload": { "content": text, "content_type": "text" }
-            })
-            .to_string();
-
-            for device in lock(&CONNECTED_ANDROIDS).iter() {
-                let _ = device.outbox.send(Message::Text(msg.clone()));
-            }
+            broadcast_clipboard(&text);
         }
     });
 }
@@ -1041,22 +1168,80 @@ pub async fn run_tcp_receiver_server(port: u16, acceptor: TlsAcceptor) {
     println!("[TCP] Data channel (TLS) on {addr}");
 
     while let Ok((socket, peer)) = listener.accept().await {
+        // Refuse rather than queue when saturated: a backlog of half-open
+        // sockets is exactly what a slowloris wants.
+        let Ok(permit) = DATA_CONN_LIMIT.try_acquire() else {
+            eprintln!("[TCP] too many data connections — dropping {peer}");
+            continue;
+        };
         let acceptor = acceptor.clone();
         tokio::spawn(async move {
-            match acceptor.accept(socket).await {
-                Ok(tls) => handle_tcp_transfer(tls).await,
-                Err(e) => eprintln!("[TCP] TLS handshake failed from {peer}: {e}"),
+            let _permit = permit;
+            match tokio::time::timeout(DATA_HANDSHAKE_TIMEOUT, acceptor.accept(socket)).await {
+                Ok(Ok(tls)) => handle_tcp_transfer(tls).await,
+                Ok(Err(e)) => eprintln!("[TCP] TLS handshake failed from {peer}: {e}"),
+                Err(_) => eprintln!("[TCP] TLS handshake timed out from {peer}"),
             }
         });
     }
 }
 
+/// Outcome of a cancel-aware exact read.
+#[derive(Debug, PartialEq, Eq)]
+enum FillOutcome {
+    Complete,
+    Eof,
+    Cancelled,
+}
+
+/// Fill the 8-byte frame header, tolerating idle gaps of up to `idle`.
+///
+/// Unlike `timeout(idle, read_exact(..))`, this never cancels an in-flight
+/// read: `AsyncReadExt::read` is cancel-safe, so bytes that arrive just before
+/// a timeout stay in `buf` and the next tick resumes where it stopped. The
+/// previous implementation dropped partial headers, which desynchronised the
+/// frame stream and made transfers fail at random on slow Wi-Fi.
+async fn fill_frame_header<R, F>(
+    reader: &mut R,
+    buf: &mut [u8; 8],
+    idle: Duration,
+    mut cancelled: F,
+) -> std::io::Result<FillOutcome>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    F: FnMut() -> bool,
+{
+    let mut filled = 0usize;
+    while filled < buf.len() {
+        match tokio::time::timeout(idle, reader.read(&mut buf[filled..])).await {
+            Ok(Ok(0)) => return Ok(FillOutcome::Eof),
+            Ok(Ok(n)) => filled += n,
+            Ok(Err(e)) => return Err(e),
+            Err(_) => {
+                if cancelled() {
+                    return Ok(FillOutcome::Cancelled);
+                }
+            }
+        }
+    }
+    Ok(FillOutcome::Complete)
+}
+
 async fn handle_tcp_transfer(mut socket: TlsServerStream) {
     // ── Step 1: transfer_id (36 bytes) + session token (36 bytes) ─────────────
+    // Cancelling `read_exact` here is safe: a timeout drops the whole
+    // connection, so there is no next frame that could be desynchronised.
     let mut preamble = [0u8; 72];
-    if socket.read_exact(&mut preamble).await.is_err() {
-        eprintln!("[TCP] could not read preamble");
-        return;
+    match tokio::time::timeout(DATA_HANDSHAKE_TIMEOUT, socket.read_exact(&mut preamble)).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(_)) => {
+            eprintln!("[TCP] could not read preamble");
+            return;
+        }
+        Err(_) => {
+            eprintln!("[TCP] preamble timed out");
+            return;
+        }
     }
     let (Ok(transfer_id), Ok(token)) = (
         std::str::from_utf8(&preamble[..36]),
@@ -1152,11 +1337,29 @@ async fn handle_tcp_transfer(mut socket: TlsServerStream) {
             }
         }
 
-        match tokio::time::timeout(Duration::from_millis(200), socket.read_exact(&mut header)).await
-        {
-            Ok(Ok(_)) => {}
-            Ok(Err(_)) => break, // stream closed
-            Err(_) => continue,  // timeout — re-check control status
+        // Cancel-aware header read: a timeout only re-checks the control map,
+        // it never discards bytes that already arrived.
+        let cancelled = || {
+            lock(&ACTIVE_TRANSFER_STATUS)
+                .get(&transfer_id)
+                .map(|s| s == "CANCEL")
+                .unwrap_or(false)
+        };
+        match fill_frame_header(&mut socket, &mut header, DATA_IDLE_POLL, cancelled).await {
+            Ok(FillOutcome::Complete) => {}
+            Ok(FillOutcome::Eof) => break, // stream closed
+            Ok(FillOutcome::Cancelled) => {
+                let _ = std::fs::remove_file(&file_path);
+                update_transfer_status(&transfer_id, "CANCELLED", 0.0);
+                lock(&ACTIVE_TRANSFER_STATUS).remove(&transfer_id);
+                emit("transfer-cancelled", json!({ "transfer_id": transfer_id }));
+                println!("[TCP] transfer {transfer_id} cancelled");
+                return;
+            }
+            Err(e) => {
+                eprintln!("[TCP] read error while waiting for a frame: {e}");
+                break;
+            }
         }
 
         let chunk_index = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
@@ -1199,10 +1402,18 @@ async fn handle_tcp_transfer(mut socket: TlsServerStream) {
         }
         whole_file.update(data_buf);
 
-        total_received += data_len as u64;
+        // `file_size` is guaranteed non-zero: zero-byte offers are rejected in
+        // handle_transfer_request, so the declared-size cap always applies.
+        let Some(new_total) = total_received.checked_add(data_len as u64) else {
+            eprintln!("[TCP] {transfer_id}: byte counter overflow — aborting");
+            let _ = std::fs::remove_file(&file_path);
+            fail_transfer(&transfer_id, &safe_name);
+            return;
+        };
+        total_received = new_total;
 
         // A sender must not exceed the size it declared in the request.
-        if file_size > 0 && total_received > file_size {
+        if total_received > file_size {
             eprintln!("[TCP] {transfer_id}: received {total_received} > declared {file_size} — aborting");
             let _ = std::fs::remove_file(&file_path);
             fail_transfer(&transfer_id, &safe_name);
@@ -1238,6 +1449,18 @@ async fn handle_tcp_transfer(mut socket: TlsServerStream) {
     }
 
     let _ = file.flush().await;
+
+    // A stream that ends before the declared size is truncated, not complete.
+    // Without this, a sender that closes early is only caught by the whole-file
+    // hash — and that check is skipped when no checksum was supplied.
+    if total_received != file_size {
+        eprintln!(
+            "[TCP] {transfer_id}: stream ended at {total_received}/{file_size} bytes — discarding"
+        );
+        let _ = std::fs::remove_file(&file_path);
+        fail_transfer(&transfer_id, &safe_name);
+        return;
+    }
 
     // Verify the whole file against the hash the sender committed to up front.
     if !meta.checksum.is_empty() {
@@ -1741,4 +1964,149 @@ fn normalise_path(path: &std::path::Path) -> std::path::PathBuf {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    use tokio::io::AsyncWriteExt;
+
+    #[tokio::test]
+    async fn fill_frame_header_survives_partial_reads() {
+        let (mut client, mut server) = tokio::io::duplex(64);
+
+        let writer = tokio::spawn(async move {
+            client.write_all(&[0, 0, 0]).await.unwrap();
+            client.flush().await.unwrap();
+            // Longer than DATA_IDLE_POLL. The old `timeout(read_exact)` lost
+            // these three bytes here and desynchronised the stream.
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            client.write_all(&[0, 1, 2, 3, 4]).await.unwrap();
+            client.flush().await.unwrap();
+        });
+
+        let mut header = [0u8; 8];
+        let outcome = fill_frame_header(&mut server, &mut header, DATA_IDLE_POLL, || false)
+            .await
+            .expect("read should not fail");
+
+        assert_eq!(outcome, FillOutcome::Complete);
+        assert_eq!(header, [0, 0, 0, 0, 1, 2, 3, 4]);
+        writer.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn fill_frame_header_reports_cancellation() {
+        let (mut client, mut server) = tokio::io::duplex(64);
+        client.write_all(&[1, 2, 3]).await.unwrap();
+        client.flush().await.unwrap();
+
+        let mut header = [0u8; 8];
+        let outcome = fill_frame_header(&mut server, &mut header, DATA_IDLE_POLL, || true)
+            .await
+            .expect("read should not fail");
+
+        assert_eq!(outcome, FillOutcome::Cancelled);
+        assert_eq!(header[..3], [1, 2, 3]);
+    }
+
+    #[tokio::test]
+    async fn fill_frame_header_reports_eof() {
+        let (client, mut server) = tokio::io::duplex(64);
+        drop(client);
+
+        let mut header = [0u8; 8];
+        let outcome = fill_frame_header(&mut server, &mut header, DATA_IDLE_POLL, || false)
+            .await
+            .expect("read should not fail");
+
+        assert_eq!(outcome, FillOutcome::Eof);
+    }
+
+    struct Phone {
+        id: &'static str,
+        key: Ed25519KeyPair,
+    }
+
+    impl Phone {
+        fn new(id: &'static str) -> Self {
+            let rng = ring::rand::SystemRandom::new();
+            let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+            Self { id, key: Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap() }
+        }
+
+        fn public_key(&self) -> String {
+            hex::encode(self.key.public_key().as_ref())
+        }
+
+        fn proof(&self, code: &str, challenge: &str) -> String {
+            let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, code.as_bytes());
+            let message = format!(
+                "wasl-pair-phone:{challenge}:{}:{}:{}",
+                self.id, self.public_key(), tls_fingerprint()
+            );
+            hex::encode(ring::hmac::sign(&key, message.as_bytes()).as_ref())
+        }
+
+        /// Answer one challenge; returns the session token when accepted.
+        async fn connect(&self, code: Option<&str>) -> Option<String> {
+            let challenge = security::random_challenge().unwrap();
+            let signature = self.key.sign(format!("{challenge}:{}", self.id).as_bytes());
+            let mut response = json!({
+                "type": "AUTH_RESPONSE",
+                "device_id": self.id,
+                "public_key": self.public_key(),
+                "signature": hex::encode(signature.as_ref()),
+            });
+            if let Some(code) = code {
+                response["pairing_proof"] = json!(self.proof(code, &challenge));
+            }
+            let mut read = futures_util::stream::iter([Ok(Message::Text(response.to_string()))]);
+            let mut write = futures_util::sink::drain();
+            let (outbox, _rx) = tokio::sync::mpsc::unbounded_channel();
+            authenticate(&mut read, &mut write, &challenge, "127.0.0.1", &outbox)
+                .await
+                .map(|s| s.token)
+        }
+    }
+
+    // One test, because it drives the process-wide pairing code and registry.
+    #[tokio::test]
+    async fn only_a_phone_that_knows_the_code_gets_a_session() {
+        let phone = Phone::new("phone-1");
+        let code = pairing_code().unwrap();
+
+        assert!(phone.connect(None).await.is_none(), "unpaired phone was accepted");
+        assert!(phone.connect(Some("000000000000")).await.is_none(), "wrong code was accepted");
+
+        let first = phone.connect(Some(&code)).await.expect("pairing with the code");
+        let second = phone.connect(None).await.expect("reconnecting once paired");
+
+        // The code enrolled one phone and is now spent.
+        assert!(Phone::new("phone-2").connect(Some(&code)).await.is_none(), "code was reused");
+        assert_ne!(pairing_code().unwrap(), code);
+
+        // Same id, different key.
+        assert!(Phone::new("phone-1").connect(None).await.is_none(), "impersonator accepted");
+
+        // The dead first connection closing must not take down the second.
+        close_session("phone-1", &first);
+        assert!(CONNECTION_MANAGER.validate_session("phone-1", &second));
+        assert!(get_connected_android_devices().iter().any(|d| d.session_token == second));
+        close_session("phone-1", &second);
+        assert!(get_connected_android_devices().iter().all(|d| d.id != "phone-1"));
+    }
+
+    #[test]
+    fn saved_flags_survive_and_default_to_unset() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value INTEGER NOT NULL)")
+            .unwrap();
+        assert_eq!(read_flag(&conn, CLIPBOARD_ENABLED_KEY), None);
+        write_flag(&conn, CLIPBOARD_ENABLED_KEY, false).unwrap();
+        assert_eq!(read_flag(&conn, CLIPBOARD_ENABLED_KEY), Some(false));
+        write_flag(&conn, CLIPBOARD_ENABLED_KEY, true).unwrap();
+        assert_eq!(read_flag(&conn, CLIPBOARD_ENABLED_KEY), Some(true));
+    }
 }

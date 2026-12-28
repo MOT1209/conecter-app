@@ -54,6 +54,16 @@ pub struct DeviceIdentity {
     pub connection_count: u32,
 }
 
+/// Result of checking a device against the trust store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PairingStatus {
+    Paired,
+    /// Never paired, or trust was withdrawn.
+    NotPaired,
+    /// A paired device id presented by someone holding a different key.
+    KeyMismatch,
+}
+
 // ─── Session Management ──────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -113,8 +123,6 @@ pub struct ConnectionManager {
     connections: Arc<Mutex<HashMap<String, ConnectionInfo>>>,
     devices: Arc<Mutex<HashMap<String, DeviceIdentity>>>,
     sessions: Arc<Mutex<HashMap<String, Session>>>,
-    /// Keys seen during authentication, before register_device creates the row.
-    pending_keys: Arc<Mutex<HashMap<String, String>>>,
     /// SQLite file the trust store is mirrored to, so keys / trust / block flags
     /// survive a restart. `None` until `init_persistence` runs.
     persist_path: Arc<Mutex<Option<PathBuf>>>,
@@ -126,7 +134,6 @@ impl ConnectionManager {
             connections: Arc::new(Mutex::new(HashMap::new())),
             devices: Arc::new(Mutex::new(HashMap::new())),
             sessions: Arc::new(Mutex::new(HashMap::new())),
-            pending_keys: Arc::new(Mutex::new(HashMap::new())),
             persist_path: Arc::new(Mutex::new(None)),
         }
     }
@@ -211,9 +218,6 @@ impl ConnectionManager {
         entry.last_seen = now;
         entry.name = name.to_string();
         entry.connection_count += 1;
-        if entry.public_key.is_none() {
-            entry.public_key = lock(&self.pending_keys).remove(id);
-        }
         let snapshot = entry.clone();
         drop(devices);
         self.persist(&snapshot);
@@ -286,6 +290,10 @@ impl ConnectionManager {
             device.is_trusted = trusted;
         }
         self.persist_id(device_id);
+        // Trust is what authorises a session, so losing it ends the live one.
+        if !trusted {
+            self.disconnect_device(device_id);
+        }
     }
 
     /// Disconnect a device
@@ -295,6 +303,21 @@ impl ConnectionManager {
             conn.session = None;
         }
         lock(&self.sessions).retain(|_, s| s.device_id != device_id);
+    }
+
+    /// End one session, leaving any newer session of the same device alone. A
+    /// phone that reconnects may be authenticated on the new socket before the
+    /// old one is noticed dead. Returns whether this was the current session.
+    pub fn end_session(&self, device_id: &str, token: &str) -> bool {
+        lock(&self.sessions).retain(|_, s| s.token != token);
+        let mut connections = lock(&self.connections);
+        let Some(conn) = connections.get_mut(device_id) else { return true };
+        if conn.session.as_ref().is_some_and(|s| s.token != token) {
+            return false;
+        }
+        conn.state = ConnectionState::Disconnected;
+        conn.session = None;
+        true
     }
 
     /// Remove device completely
@@ -311,29 +334,30 @@ impl ConnectionManager {
         }
     }
 
-    /// Bind a public key to a device on first sight, or verify it has not
-    /// changed. Returns false when a known device presents a different key,
-    /// which is the signature of an impersonation attempt.
-    pub fn bind_or_check_key(&self, device_id: &str, public_key: &str) -> bool {
-        let mut devices = lock(&self.devices);
-        match devices.get_mut(device_id) {
-            Some(device) => match &device.public_key {
-                Some(known) => known == public_key,
-                None => {
-                    device.public_key = Some(public_key.to_string());
-                    let snapshot = device.clone();
-                    drop(devices);
-                    self.persist(&snapshot);
-                    true
-                }
+    /// Enrol a device that just proved it knows the pairing code: bind its key and
+    /// trust it. This may replace an earlier key — a reinstalled app has a new one,
+    /// and the user authorised it by pairing again. A blocked device stays blocked.
+    pub fn pair_device(&self, id: &str, name: &str, platform: &str, public_key: &str) -> bool {
+        if self.is_blocked(id) {
+            return false;
+        }
+        self.register_device(id, name, platform);
+        if let Some(device) = lock(&self.devices).get_mut(id) {
+            device.public_key = Some(public_key.to_string());
+            device.is_trusted = true;
+        }
+        self.persist_id(id);
+        true
+    }
+
+    /// Whether a device may connect without pairing again.
+    pub fn check_paired(&self, device_id: &str, public_key: &str) -> PairingStatus {
+        match lock(&self.devices).get(device_id) {
+            Some(d) if d.is_trusted => match &d.public_key {
+                Some(known) if known == public_key => PairingStatus::Paired,
+                _ => PairingStatus::KeyMismatch,
             },
-            // Unknown device: register_device runs next and will store the key.
-            None => {
-                self.pending_keys
-                    .lock()
-                    .map(|mut p| p.insert(device_id.to_string(), public_key.to_string()))
-                    .is_ok()
-            }
+            _ => PairingStatus::NotPaired,
         }
     }
 
@@ -341,14 +365,6 @@ impl ConnectionManager {
         lock(&self.devices)
             .get(device_id)
             .map(|d| d.is_blocked)
-            .unwrap_or(false)
-    }
-
-    #[allow(dead_code)]
-    pub fn is_trusted(&self, device_id: &str) -> bool {
-        lock(&self.devices)
-            .get(device_id)
-            .map(|d| d.is_trusted)
             .unwrap_or(false)
     }
 
@@ -361,4 +377,50 @@ impl ConnectionManager {
 
 lazy_static::lazy_static! {
     pub static ref CONNECTION_MANAGER: ConnectionManager = ConnectionManager::new();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unpaired_device_is_not_authorised() {
+        let m = ConnectionManager::new();
+        assert_eq!(m.check_paired("a", "k1"), PairingStatus::NotPaired);
+        // A row left by an older version, where connecting alone registered it.
+        m.register_device("a", "Phone", "Android");
+        assert_eq!(m.check_paired("a", "k1"), PairingStatus::NotPaired);
+    }
+
+    #[test]
+    fn pairing_binds_the_key_until_paired_again() {
+        let m = ConnectionManager::new();
+        assert!(m.pair_device("a", "Phone", "Android", "k1"));
+        assert_eq!(m.check_paired("a", "k1"), PairingStatus::Paired);
+        assert_eq!(m.check_paired("a", "k2"), PairingStatus::KeyMismatch);
+        assert!(m.pair_device("a", "Phone", "Android", "k2"));
+        assert_eq!(m.check_paired("a", "k2"), PairingStatus::Paired);
+        m.set_device_trusted("a", false);
+        assert_eq!(m.check_paired("a", "k2"), PairingStatus::NotPaired);
+    }
+
+    #[test]
+    fn blocked_device_cannot_pair() {
+        let m = ConnectionManager::new();
+        m.pair_device("a", "Phone", "Android", "k1");
+        m.set_device_blocked("a", true);
+        assert!(!m.pair_device("a", "Phone", "Android", "k1"));
+    }
+
+    #[test]
+    fn closing_an_old_session_keeps_the_new_one() {
+        let m = ConnectionManager::new();
+        let old = m.create_session("a", TransportType::LocalWiFi).unwrap();
+        let new = m.create_session("a", TransportType::LocalWiFi).unwrap();
+        assert!(!m.end_session("a", &old.token));
+        assert!(!m.validate_session("a", &old.token));
+        assert!(m.validate_session("a", &new.token));
+        assert!(m.end_session("a", &new.token));
+        assert!(!m.validate_session("a", &new.token));
+    }
 }

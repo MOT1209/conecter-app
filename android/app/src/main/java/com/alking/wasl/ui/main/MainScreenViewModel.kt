@@ -1,9 +1,12 @@
 package com.alking.wasl.ui.main
 
 import android.app.Application
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.alking.wasl.TransferForegroundService
@@ -147,12 +150,32 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
+        // Tell the user why a connection was refused, e.g. that they must pair again.
+        viewModelScope.launch {
+            linkClient.authError.collect { error -> if (error != null) _message.value = error }
+        }
+
         // Forget the send target as soon as the control channel drops, so the
         // send button reports "connect first" instead of failing silently.
         viewModelScope.launch {
             linkClient.isConnected.collect { connected ->
                 if (!connected) _connectedDevice.value = null
             }
+        }
+
+        // Apply clipboard text and links pushed by the paired desktop. Both
+        // StateFlows start empty, so the first emission is ignored.
+        viewModelScope.launch {
+            linkClient.lastReceivedClipboard.collect { text ->
+                if (text.isBlank() || !settings.clipboardSync.value) return@collect
+                val clipboard = getApplication<Application>()
+                    .getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(ClipData.newPlainText("Wasl", text))
+            }
+        }
+
+        viewModelScope.launch {
+            linkClient.lastReceivedLink.collect { url -> openSharedLink(url) }
         }
 
         // Hold a foreground service while any transfer is in flight so the OS
@@ -231,10 +254,13 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     fun dismissPairingPrompt() { _pairingRequired.value = null }
 
     fun sendFileToPC(filePath: String, targetDeviceId: String, ip: String, port: Int) {
-        val file = File(filePath)
-        if (file.exists() && file.isFile) {
-            linkClient.requestSendFile(file, ip, port, targetDeviceId)
-            refreshHistory()
+        // Hashing and the SQLite write both block; keep them off the main thread.
+        viewModelScope.launch(Dispatchers.IO) {
+            val file = File(filePath)
+            if (file.exists() && file.isFile) {
+                linkClient.requestSendFile(file, ip, port, targetDeviceId)
+                refreshHistory()
+            }
         }
     }
 
@@ -284,18 +310,35 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         _message.value = "تمت مشاركة الرابط"
     }
 
+    /**
+     * Open a link the desktop shared. Only http(s) is accepted — the same
+     * restriction the desktop applies to links coming from this phone.
+     */
+    private fun openSharedLink(url: String) {
+        if (url.isBlank()) return
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            getApplication<Application>().startActivity(intent)
+        } catch (e: Exception) {
+            Log.w("MainScreenViewModel", "No activity can open $url", e)
+            _message.value = "تعذّر فتح الرابط المشترك"
+        }
+    }
+
     fun pauseTransfer()     { linkClient.pauseTransfer();    refreshHistory() }
     fun resumeTransfer()    { linkClient.resumeTransfer();   refreshHistory() }
     fun cancelTransfer()    { linkClient.cancelTransfer();   refreshHistory() }
     fun restartDiscovery()  { discoveryManager.restartDiscovery() }
 
     fun refreshHistory() {
-        viewModelScope.launch { _history.value = dbHelper.getTransferHistory() }
+        viewModelScope.launch(Dispatchers.IO) { _history.value = dbHelper.getTransferHistory() }
     }
 
     /** Actually delete the transfer log — the old wiring only re-read it. */
     fun clearHistory() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             dbHelper.clearTransfers()
             _history.value = dbHelper.getTransferHistory()
         }

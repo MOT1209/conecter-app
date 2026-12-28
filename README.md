@@ -43,6 +43,7 @@ and answer mDNS. It does not defend against code execution on the device itself.
 |---|---|
 | Encryption | **TLS** on both the control (`:50321`) and data (`:50322`) channels |
 | Trust anchor | The phone pins the computer's **certificate fingerprint** and rejects any other certificate — blocks a man in the middle on the same Wi-Fi |
+| Pairing | A new phone must prove it read the one-time code on the computer's screen (in the QR, or typed); unpaired devices get no session |
 | Command auth | **Ed25519** signature on every control message before it is acted on |
 | Consent gate | An approval dialog blocks any disk write; letting it time out is a rejection |
 | Session | Automatic expiry after 60 minutes |

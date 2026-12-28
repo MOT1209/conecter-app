@@ -16,7 +16,10 @@ desktop/dist/
 desktop/node_modules/
 
 # Local data
-data/
+/data/
+
+# Third-party skill data (previously matched by the unanchored `data/` rule)
+.claude/skills/**/data/
 QA-REPORT.html
 
 # Skills lock (auto-generated)

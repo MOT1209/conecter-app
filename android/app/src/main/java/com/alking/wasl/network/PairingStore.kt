@@ -24,7 +24,9 @@ data class PairingPayload(
     /** Optional: the desktop's Ed25519 key. The certificate pin is the trust
      *  anchor, so the key does not need to travel in the QR. */
     @SerialName("pk") val publicKey: String? = null,
-    @SerialName("n")  val deviceName: String = "الكمبيوتر"
+    @SerialName("n")  val deviceName: String = "الكمبيوتر",
+    /** One-time code proving to the desktop that we saw its screen. Never stored. */
+    @SerialName("pc") val pairingCode: String? = null,
 )
 
 /** The send target this pairing describes — the control channel binds to it. */
@@ -55,7 +57,7 @@ class PairingStore(context: Context) {
 
     fun save(payload: PairingPayload) {
         prefs.edit()
-            .putString(key(payload.deviceId), json.encodeToString(payload))
+            .putString(key(payload.deviceId), json.encodeToString(payload.copy(pairingCode = null)))
             .putString(fingerprintByIpKey(payload.ip), payload.tlsFingerprint.lowercase())
             .apply()
         Log.d(TAG, "تم حفظ الاقتران مع ${payload.deviceName}")
