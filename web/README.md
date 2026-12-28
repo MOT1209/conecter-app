@@ -14,6 +14,10 @@ QR code, the other opens it. No install, no account.
 - **Consent.** Nothing is sent until the receiver accepts. Two devices per link.
 - **Resume.** If the connection drops while both pages stay open, transfers
   continue from the last byte received.
+- **Texts and links** go the same way and arrive without a prompt.
+- **On the home screen.** The site installs like an app. On Android it then
+  appears in the share menu of the gallery and other apps; iPhone does not let
+  web apps do that.
 
 ## Limits
 

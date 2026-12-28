@@ -4,6 +4,8 @@
  *
  * Nothing is sent until the receiver accepts. A transfer cut by a lost
  * connection resumes from the last received byte when the same page returns.
+ *
+ * Short texts travel whole inside a control message and need no acceptance.
  */
 export type Status = 'offered' | 'queued' | 'active' | 'paused' | 'done' | 'declined' | 'cancelled' | 'failed';
 
@@ -17,16 +19,19 @@ export interface Transfer {
   bytes: number;
   speed: number;
   status: Status;
+  /** Set when this is a text rather than a file. */
+  text?: string;
   /** Received content, once complete. */
   blob?: Blob;
   url?: string;
 }
 
-interface Outgoing extends Transfer { file: File }
+interface Outgoing extends Transfer { file?: File }
 interface Incoming extends Transfer { origin: string; parts: BlobPart[]; pending: ArrayBuffer[]; pendingBytes: number }
 
 type Control =
   | { t: 'offer'; origin: string; files: { id: number; name: string; size: number; type: string }[] }
+  | { t: 'text'; origin: string; id: number; text: string }
   | { t: 'accept'; id: number; offset: number }
   | { t: 'cancel'; id: number; by: 'sender' | 'receiver' }
   | { t: 'done'; id: number };
@@ -46,6 +51,8 @@ const BUFFER_HIGH = 4 * 1024 * 1024;
  *  them out of memory instead of holding a whole video in RAM. */
 const FOLD_BYTES = 16 * 1024 * 1024;
 const MAX_OFFER = 1000;
+/** Longer texts go as a file: one message has to stay well under 64 KB. */
+const MAX_TEXT = 10_000;
 const FINISHED: Status[] = ['done', 'declined', 'cancelled', 'failed'];
 export const isFinished = (t: Transfer) => FINISHED.includes(t.status);
 
@@ -80,13 +87,15 @@ export class Transfers {
     this.onChange();
   }
 
-  add(files: Iterable<File>) {
-    const added = [...files].map(file => {
+  add(items: Iterable<File | string>) {
+    const added = [...items].map(item => {
       const id = this.nextId++;
-      const t: Outgoing = {
-        key: `out:${id}`, id, direction: 'out', name: file.name, size: file.size, type: file.type,
-        bytes: 0, speed: 0, status: 'offered', file,
-      };
+      const base = { key: `out:${id}`, id, direction: 'out', bytes: 0, speed: 0, status: 'offered' } as const;
+      const file = typeof item === 'string' && item.length > MAX_TEXT
+        ? new File([item], 'نص.txt', { type: 'text/plain' }) : item;
+      const t: Outgoing = typeof file === 'string'
+        ? { ...base, name: '', size: 0, type: '', text: file }
+        : { ...base, name: file.name, size: file.size, type: file.type, file };
       this.out.set(id, t);
       this.order.push(t);
       return t;
@@ -130,9 +139,10 @@ export class Transfers {
   private onControl(message: Control) {
     switch (message.t) {
       case 'offer': this.onOffer(message.origin, message.files); break;
+      case 'text': this.onText(message.origin, message.id, message.text); break;
       case 'accept': {
         const t = this.out.get(message.id);
-        if (!t || isFinished(t)) break;
+        if (!t?.file || isFinished(t)) break;
         t.bytes = Math.min(Math.max(0, Number(message.offset) || 0), t.size);
         this.set(t, 'queued');
         void this.pump();
@@ -156,11 +166,7 @@ export class Transfers {
 
   private onOffer(origin: string, files: { id: number; name: string; size: number; type: string }[]) {
     if (typeof origin !== 'string' || !Array.isArray(files) || files.length > MAX_OFFER) return;
-    if (origin !== this.peerOrigin) {
-      // A different page is on the other end: what the old one was sending is gone.
-      for (const t of this.in.values()) if (!isFinished(t)) this.set(t, 'failed');
-      this.peerOrigin = origin;
-    }
+    this.meet(origin);
     for (const file of files) {
       if (!Number.isSafeInteger(file.id) || !Number.isSafeInteger(file.size) || file.size < 0) continue;
       const known = this.incoming(file.id);
@@ -185,10 +191,35 @@ export class Transfers {
     }
   }
 
+  private onText(origin: string, id: number, text: string) {
+    if (typeof origin !== 'string' || !Number.isSafeInteger(id) || typeof text !== 'string') return;
+    this.meet(origin);
+    if (!this.incoming(id)) {
+      const t: Incoming = {
+        key: `in:${origin}:${id}`, id, direction: 'in', origin, name: '', size: 0, type: '',
+        text: text.slice(0, MAX_TEXT), bytes: 0, speed: 0, status: 'done', parts: [], pending: [], pendingBytes: 0,
+      };
+      this.in.set(t.key, t);
+      this.order.push(t);
+    }
+    this.send({ t: 'done', id });
+  }
+
+  private meet(origin: string) {
+    if (origin === this.peerOrigin) return;
+    // A different page is on the other end: what the old one was sending is gone.
+    for (const t of this.in.values()) if (!isFinished(t)) this.set(t, 'failed');
+    this.peerOrigin = origin;
+  }
+
   private incoming(id: number) { return this.in.get(`in:${this.peerOrigin}:${id}`); }
 
-  private offer(files: Outgoing[]) {
-    if (!this.channel || files.length === 0) return;
+  private offer(items: Outgoing[]) {
+    if (!this.channel) return;
+    for (const { id, text } of items) {
+      if (text !== undefined) this.send({ t: 'text', origin: this.origin, id, text });
+    }
+    const files = items.filter(t => t.file);
     for (let i = 0; i < files.length; i += 100) {
       this.send({
         t: 'offer', origin: this.origin,
@@ -247,7 +278,7 @@ export class Transfers {
         if (!next || !this.channel) return;
         this.set(next, 'active');
         try {
-          await this.sendFile(next, this.channel);
+          await this.sendFile(next, next.file!, this.channel);
         } catch (error) {
           console.error('[transfer]', error);
           // Unreadable file (moved, or revoked by the OS) — not a lost connection.
@@ -263,11 +294,11 @@ export class Transfers {
     }
   }
 
-  private async sendFile(t: Outgoing, channel: Channel) {
+  private async sendFile(t: Outgoing, file: File, channel: Channel) {
     const live = () => this.channel === channel && channel.readyState === 'open' && t.status === 'active';
     let offset = t.bytes;
     while (offset < t.size && live()) {
-      const block = await t.file.slice(offset, offset + READ_BLOCK).arrayBuffer();
+      const block = await file.slice(offset, offset + READ_BLOCK).arrayBuffer();
       for (let i = 0; i < block.byteLength; i += FRAME) {
         if (channel.bufferedAmount > BUFFER_HIGH) await drained(channel);
         if (!live()) return;

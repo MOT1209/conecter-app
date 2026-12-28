@@ -9,8 +9,8 @@ export function useSession(secret: string | null) {
   const [transfers, setTransfers] = useState<Transfer[]>([]);
   const store = useRef<Transfers | null>(null);
   const link = useRef<Link | null>(null);
-  /** Files chosen before the room exists. */
-  const early = useRef<File[]>([]);
+  /** Chosen before the room exists. */
+  const early = useRef<(File | string)[]>([]);
 
   useEffect(() => {
     if (!secret) return;
@@ -56,9 +56,9 @@ export function useSession(secret: string | null) {
   return {
     state,
     transfers,
-    add: useCallback((files: File[]) => {
-      if (store.current) store.current.add(files);
-      else early.current.push(...files);
+    add: useCallback((items: (File | string)[]) => {
+      if (store.current) store.current.add(items);
+      else early.current.push(...items);
     }, []),
     accept: useCallback((key: string) => store.current?.accept(key), []),
     cancel: useCallback((key: string) => store.current?.cancel(key), []),
