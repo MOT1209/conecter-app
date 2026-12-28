@@ -8,10 +8,13 @@ QR code, the other opens it. No install, no account.
 
 - **Files go directly between the browsers** over WebRTC, encrypted (DTLS). The
   server only introduces the two sides and never receives file contents.
-- **The link is the key.** Its `#fragment` holds a random ten-character code that
-  browsers never send to a server; it can also be typed by hand. The introduction
-  messages are encrypted with a key derived from it (PBKDF2), so the server cannot
-  insert itself in between.
+- **The link is the key.** Its `#fragment` holds a random 128-bit secret that
+  browsers never send to a server. The introduction messages are encrypted with
+  a key derived from it, so the server cannot insert itself in between.
+- **A four-digit code** can replace the link. It only lets a device ask to connect:
+  it works once, for ten minutes, guessing is limited, and the person showing it
+  must approve. The secret is then passed on encrypted (ECDH), but here, unlike
+  with a link, you trust the server not to tamper with that exchange.
 - **Consent.** Nothing is sent until the receiver accepts. Two devices per link.
 - **Resume.** If the connection drops while both pages stay open, transfers
   continue from the last byte received.

@@ -111,6 +111,10 @@ h2 { font-size: 20px; font-weight: 700; line-height: 1.5; }
 .composer .btn { min-height: 48px; }
 .text { overflow-wrap: anywhere; white-space: pre-wrap; max-height: 240px; overflow-y: auto; }
 
+.hint { margin-top: 8px; font-size: 14px; color: var(--muted); }
+.hint.error { color: var(--error); }
+.request { width: 100%; display: grid; gap: 12px; padding: 16px; border: 2px solid var(--primary); border-radius: 12px; }
+
 /* ── Other sources ── */
 .sources { display: flex; flex-wrap: wrap; gap: 8px; }
 .sources .btn { flex: 1 1 auto; }
@@ -119,7 +123,7 @@ h2 { font-size: 20px; font-weight: 700; line-height: 1.5; }
 .option { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 14px; color: var(--muted); cursor: pointer; }
 .option input { width: 20px; height: 20px; accent-color: var(--primary); }
 .code { justify-self: center; text-align: center; font-size: 14px; }
-.code bdi { display: block; font: 700 24px/1.5 ui-monospace, monospace; letter-spacing: .08em; color: var(--text); }
+.code bdi { display: block; font: 700 40px/1.4 ui-monospace, monospace; letter-spacing: .15em; margin-inline-end: -.15em; color: var(--text); }
 details { font-size: 14px; color: var(--muted); }
 summary { min-height: 44px; display: flex; align-items: center; font-weight: 500; cursor: pointer; text-decoration: underline; text-underline-offset: 4px; }
 details ul { display: grid; gap: 8px; padding-inline-start: 20px; }

@@ -1,5 +1,6 @@
 import type { Server } from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { handleCode } from './codes.ts';
 
 /**
  * Introduces two browsers to each other. It only ever sees a room id and opaque
@@ -15,7 +16,7 @@ const RATE_LIMIT = 200;
 interface Member { clientId: string; socket: WebSocket }
 
 export function attachSignaling(server: Server, { pingMs = 15_000 } = {}) {
-  const wss = new WebSocketServer({ server, path: '/signal', maxPayload: MAX_MESSAGE_BYTES });
+  const wss = new WebSocketServer({ server, maxPayload: MAX_MESSAGE_BYTES });
   const rooms = new Map<string, Member[]>();
   const alive = new WeakSet<WebSocket>();
 
@@ -24,7 +25,13 @@ export function attachSignaling(server: Server, { pingMs = 15_000 } = {}) {
   };
 
   wss.on('connection', (socket, request) => {
-    const params = new URL(request.url ?? '', 'http://localhost').searchParams;
+    const { pathname, searchParams: params } = new URL(request.url ?? '', 'http://localhost');
+    alive.add(socket);
+    socket.on('pong', () => alive.add(socket));
+    socket.on('error', () => socket.terminate());
+    if (pathname === '/code') { handleCode(socket, request, params); return; }
+    if (pathname !== '/signal') { socket.close(4000, 'bad request'); return; }
+
     const room = params.get('room') ?? '';
     const clientId = params.get('client') ?? '';
     if (!/^[0-9a-f]{32}$/.test(room) || !/^[\w-]{8,64}$/.test(clientId)) {
@@ -48,7 +55,6 @@ export function attachSignaling(server: Server, { pingMs = 15_000 } = {}) {
     const me: Member = { clientId, socket };
     const others = () => list.filter(m => m !== me);
     list.push(me);
-    alive.add(socket);
     send(socket, { type: 'joined', peer: others().length > 0 });
     others().forEach(m => send(m.socket, { type: 'peer-joined' }));
 
@@ -60,8 +66,6 @@ export function attachSignaling(server: Server, { pingMs = 15_000 } = {}) {
       if (++count > RATE_LIMIT) { socket.close(4002, 'rate limit'); return; }
       others().forEach(m => send(m.socket, { type: 'signal', data: raw.toString() }));
     });
-    socket.on('pong', () => alive.add(socket));
-    socket.on('error', () => socket.terminate());
     socket.on('close', () => {
       const index = list.indexOf(me);
       if (index < 0) return; // replaced by the same tab

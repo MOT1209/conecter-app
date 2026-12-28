@@ -151,15 +151,27 @@ assert z.read('رحلة/اقرأ.txt').decode() == 'مرحبا'`, await (await z
   await fits(d);
   await shot(d, '10-english');
   await d.getByRole('button', { name: 'Receive files' }).click();
-  const code = await d.locator('.code bdi').innerText();
+  const shown = d.locator('.code bdi').filter({ hasText: /^\d{4}$/ });
+  let code = await shown.innerText();
+  await shot(d, '11-code');
   await e.goto(BASE);
-  await e.getByLabel('Connection code').fill(code.toLowerCase());
+  await e.getByLabel('Connection code').fill(code);
   await e.getByRole('button', { name: 'Connect' }).click();
+  await shot(e, '12-asking');
+  await d.getByRole('button', { name: 'Decline' }).click();
+  await e.getByText('did not allow it').waitFor();
+  code = await shown.innerText();
+  // Arabic digits work too.
+  await e.getByLabel('Connection code').fill(code.replace(/\d/g, n => String.fromCharCode(0x660 + Number(n))));
+  await e.getByRole('button', { name: 'Connect' }).click();
+  await d.getByRole('button', { name: 'Allow' }).waitFor();
+  await shot(d, '13-request');
+  await d.getByRole('button', { name: 'Allow' }).click();
   await d.getByText('Connected.').waitFor();
   for (const page of [d, e]) {
     assert.ok(!/[\u0600-\u06ff]/.test(await page.locator('main').innerText()), 'untranslated text');
   }
-  console.log('ok - joined by code, in English');
+  console.log('ok - joined by four digits after approval, in English');
 
   // What Android does when the user picks Wasl in the gallery's share menu.
   const s = await phone('Pixel 7');

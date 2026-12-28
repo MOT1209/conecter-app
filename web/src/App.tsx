@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, Copy, Download, File as FileIcon, FileAudio, FileImage, FileVideo, MessageSquareText, Plus, Send, Share2, Smartphone, X } from 'lucide-react';
 import QRCode from 'qrcode';
-import { formatSecret, newSecret, parseSecret } from './lib/room.ts';
+import { isSecret, newSecret } from './lib/room.ts';
+import { offerCode, parseCode, redeemCode, type JoinError, type Request } from './lib/code.ts';
 import { lang, switchLang, tr } from './lib/i18n.ts';
 import { shrink } from './lib/shrink.ts';
 import { Sources } from './Sources.tsx';
@@ -14,7 +15,10 @@ import { useSession, useWakeLock } from './useSession.ts';
 
 type Item = File | string;
 
-const secretFromUrl = () => parseSecret(location.hash.slice(1));
+const secretFromUrl = () => {
+  const hash = location.hash.slice(1);
+  return isSecret(hash) ? hash : null;
+};
 
 export function App() {
   const [secret, setSecret] = useState(secretFromUrl);
@@ -120,7 +124,7 @@ function Home({ onFiles }: { onFiles: (files: Item[]) => void }) {
         <ul>
           <li>{tr('تنتقل الملفات مشفّرة بين الجهازين، ولا تُحفظ على خادمنا.', 'Files travel encrypted between the two devices and are not stored on our server.')}</li>
           <li>{tr('لا يصل إليك أي ملف قبل أن توافق عليه. النصوص والروابط تصل مباشرة.', 'No file reaches you until you accept it. Texts and links arrive right away.')}</li>
-          <li>{tr('الرمز هو المفتاح: من يملك الرابط أو الرمز يستطيع الاتصال بك، فأرسله لمن تريد فقط.', 'The code is the key: anyone with the link or code can connect to you, so share it only with the right person.')}</li>
+          <li>{tr('من يملك الرابط يستطيع الاتصال بك، فأرسله لمن تريد فقط. أما الرقم القصير فيعمل مرة واحدة ولا يتصل أحد به إلا بموافقتك.', 'Anyone with the link can connect to you, so share it only with the right person. The short code works once, and only if you allow it.')}</li>
           <li>{tr('يتصل جهازان فقط في كل مرة، وقد يرى كل منهما عنوان شبكة الآخر (IP).', 'Only two devices connect at a time, and each may see the other’s network address (IP).')}</li>
         </ul>
       </details>
@@ -149,20 +153,34 @@ function Composer({ onSend }: { onSend: (text: string) => void }) {
   );
 }
 
+const JOIN_ERRORS: Record<JoinError, string> = {
+  unknown: tr('الرقم غير صحيح أو انتهت مدته. اكتب الرقم الظاهر الآن على الجهاز الآخر.', 'Wrong or expired code. Enter the one the other device shows now.'),
+  limited: tr('محاولات كثيرة. انتظر دقيقة ثم حاول من جديد.', 'Too many tries. Wait a minute, then try again.'),
+  declined: tr('لم يسمح الجهاز الآخر بالاتصال. اكتب الرقم الجديد الظاهر عليه للمحاولة.', 'The other device did not allow it. Enter its new code to try again.'),
+  offline: tr('انقطع الاتصال. تحقق من الإنترنت ثم حاول من جديد.', 'Connection lost. Check your internet, then try again.'),
+};
+
 /** For when the camera is not an option. */
 function JoinByCode() {
   const [text, setText] = useState('');
-  const code = parseSecret(text);
+  const [state, setState] = useState<'idle' | 'asking' | JoinError>('idle');
+  const code = parseCode(text);
   return (
-    <form className="composer" onSubmit={event => {
-      event.preventDefault();
-      if (code) location.hash = code;
-    }}>
-      <input dir="ltr" value={text} onChange={event => setText(event.target.value)} autoComplete="off"
-        autoCapitalize="characters" spellCheck={false} placeholder={tr('لديك رمز؟ اكتبه هنا', 'Have a code? Enter it here')}
-        aria-label={tr('رمز الاتصال', 'Connection code')} />
-      <button className="btn" disabled={!code}>{tr('اتصال', 'Connect')}</button>
-    </form>
+    <div>
+      <form className="composer" onSubmit={event => {
+        event.preventDefault();
+        if (!code || state === 'asking') return;
+        setState('asking');
+        redeemCode(code).then(secret => { location.hash = secret; }, setState);
+      }}>
+        <input value={text} inputMode="numeric" autoComplete="off" maxLength={4}
+          onChange={event => { setText(event.target.value); if (state !== 'asking') setState('idle'); }}
+          placeholder={tr('لديك رقم من 4 خانات؟', 'Have a 4-digit code?')} aria-label={tr('رقم الاتصال', 'Connection code')} />
+        <button className="btn" disabled={!code || state === 'asking'}>{tr('اتصال', 'Connect')}</button>
+      </form>
+      {state === 'asking' && <p className="hint" role="status">{tr('اضغط «سماح» على الجهاز الآخر…', 'Tap “Allow” on the other device…')}</p>}
+      {state !== 'asking' && state !== 'idle' && <p className="hint error" role="alert">{JOIN_ERRORS[state]}</p>}
+    </div>
   );
 }
 
@@ -202,10 +220,33 @@ function Connect({ secret, state, invited, retry }: {
     <section className="panel invite">
       <h2>{invited ? tr('في انتظار الجهاز الآخر', 'Waiting for the other device') : tr('افتح هذا الرابط على الجهاز الآخر', 'Open this link on the other device')}</h2>
       {invited
-        ? <p>{tr('أبقِ هذه الصفحة مفتوحة، وتأكد أن الرمز نفسه يظهر على الجهاز الآخر وأن صفحته مفتوحة.', 'Keep this page open, and check that the other device shows the same code and has its page open.')}</p>
+        ? <p>{tr('أبقِ هذه الصفحة مفتوحة. إن أُغلقت الصفحة على الجهاز الآخر فاطلب فتحها من جديد.', 'Keep this page open. If it was closed on the other device, ask them to open it again.')}</p>
         : <p>{tr('وجّه كاميرا الهاتف الآخر إلى الرمز، أو أرسل الرابط في أي محادثة.', 'Point the other phone’s camera at the code, or send the link in any chat.')}</p>}
       <Invite secret={secret} />
     </section>
+  );
+}
+
+function Code({ secret }: { secret: string }) {
+  const [code, setCode] = useState<string | null>(null);
+  const [request, setRequest] = useState<Request | null>(null);
+  useEffect(() => offerCode(secret, { code: setCode, request: setRequest }), [secret]);
+  if (request) {
+    return (
+      <div className="request" role="alert">
+        <strong>{tr('جهاز كتب رقمك ويريد الاتصال بك. هل تسمح له؟', 'A device entered your code and wants to connect. Allow it?')}</strong>
+        <div className="actions">
+          <button className="btn primary" onClick={request.allow}>{tr('سماح', 'Allow')}</button>
+          <button className="btn" onClick={request.decline}>{tr('رفض', 'Decline')}</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <p className="code">
+      {tr('أو اكتب هذا الرقم في الصفحة الأولى على الجهاز الآخر:', 'Or enter this code on the first page of the other device:')}
+      <bdi>{code ?? '····'}</bdi>
+    </p>
   );
 }
 
@@ -220,7 +261,7 @@ function Invite({ secret }: { secret: string }) {
   return (
     <>
       {qr && <img className="qr" src={qr} width={240} height={240} alt={tr('رمز QR يفتح رابط الاتصال', 'QR code that opens the link')} />}
-      <p className="code">{tr('أو اكتب هذا الرمز في الموقع:', 'Or enter this code on the site:')} <bdi>{formatSecret(secret)}</bdi></p>
+      <Code secret={secret} />
       <input className="link" dir="ltr" readOnly value={url} aria-label={tr('رابط الاتصال', 'Connection link')} onFocus={e => e.target.select()} />
       <div className="actions">
         {'share' in navigator && (
