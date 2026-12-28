@@ -3,7 +3,7 @@ import { Check, Copy, Download, File as FileIcon, FileAudio, FileImage, FileVide
 import QRCode from 'qrcode';
 import { isSecret, newSecret } from './lib/room.ts';
 import { isFinished, type Transfer } from './lib/transfers.ts';
-import { save } from './lib/save.ts';
+import { cannotDownload, canShare, save, share } from './lib/save.ts';
 import type { LinkState } from './lib/link.ts';
 import { useSession, useWakeLock } from './useSession.ts';
 
@@ -56,6 +56,11 @@ export function App() {
         {secret && <button className="btn quiet" onClick={leave}>إنهاء الاتصال</button>}
       </header>
       <main>
+        {cannotDownload && (
+          <p className="warning" role="alert">
+            هذا المتصفح المدمج قد لا يحفظ الملفات. انسخ الرابط وافتحه في Chrome أو متصفح هاتفك قبل الاستلام.
+          </p>
+        )}
         {!secret ? <Home onFiles={start} /> : (
           <>
             {connected
@@ -182,7 +187,7 @@ function TransferList({ transfers, accept, cancel, connected, onFiles }: {
       {received.length > 1 && (
         <div className="bulk">
           <span>ملفات مستلمة: {received.length}</span>
-          <button className="btn" onClick={() => save(received)}><Download /> حفظ الكل</button>
+          <SaveButton className="btn" transfers={received}>حفظ الكل</SaveButton>
         </div>
       )}
       <ul>
@@ -224,7 +229,10 @@ function Row({ t, connected, accept, cancel }: {
         {incoming && t.status === 'offered' && connected && (
           <button className="btn primary" onClick={() => accept(t.key)}>قبول</button>
         )}
-        {t.blob && <button className="btn primary" onClick={() => save([t])}><Download /> حفظ</button>}
+        {t.blob && canShare(t) && (
+          <button className="btn icon" onClick={() => share([t])} aria-label={`مشاركة ${t.name}`}><Share2 /></button>
+        )}
+        {t.blob && <SaveButton className="btn primary" transfers={[t]}>حفظ</SaveButton>}
         {!isFinished(t) && (
           <button className="btn icon" onClick={() => cancel(t.key)}
             aria-label={incoming && t.status === 'offered' ? `رفض ${t.name}` : `إلغاء ${t.name}`}>
@@ -233,6 +241,22 @@ function Row({ t, connected, accept, cancel }: {
         )}
       </div>
     </li>
+  );
+}
+
+function SaveButton({ transfers, className, children }: {
+  transfers: Transfer[]; className: string; children: ReactNode;
+}) {
+  const [started, setStarted] = useState(false);
+  useEffect(() => {
+    if (!started) return;
+    const timer = setTimeout(() => setStarted(false), 3000);
+    return () => clearTimeout(timer);
+  }, [started]);
+  return (
+    <button className={className} onClick={async () => setStarted(await save(transfers) === 'downloading')}>
+      {started ? <><Check /> في التنزيلات</> : <><Download /> {children}</>}
+    </button>
   );
 }
 
