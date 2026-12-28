@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: wasl-web
+    runtime: node
+    plan: free
+    rootDir: web
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /config.json
+    envVars:
+      - key: NODE_VERSION
+        value: 22.18.0

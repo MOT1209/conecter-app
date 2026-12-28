@@ -1,0 +1,126 @@
+/* Colours are the desktop app's, from desktop/src/tokens.css. */
+:root {
+  color-scheme: light dark;
+  --primary: light-dark(#007A6A, #00BFA5);
+  --on-primary: light-dark(#FFFFFF, #06251F);
+  --bg: light-dark(#F1F5FB, #0B1120);
+  --surface: light-dark(#FFFFFF, #131D30);
+  --raised: light-dark(#E4ECF7, #1E2D48);
+  --line: light-dark(#C8D6E8, #253550);
+  --text: light-dark(#0B1120, #E2E8F4);
+  --muted: light-dark(#3A5070, #8CA0BC);
+  --error: light-dark(#B91C1C, #F87171);
+}
+
+* { box-sizing: border-box; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 400 16px/1.7 'IBM Plex Sans Arabic', system-ui, sans-serif;
+}
+.page {
+  min-height: 100dvh;
+  max-width: 640px;
+  margin: auto;
+  padding: max(20px, env(safe-area-inset-top)) 20px max(32px, env(safe-area-inset-bottom));
+}
+.page.over::after {
+  content: 'أفلت الملفات لإرسالها';
+  position: fixed; inset: 12px;
+  display: grid; place-items: center;
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  border: 3px dashed var(--primary); border-radius: 20px;
+  font-size: 24px; font-weight: 700; color: var(--primary);
+}
+:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
+
+/* ── Wordmark ── */
+.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.wordmark {
+  display: inline-flex;
+  font-size: clamp(76px, 24vw, 132px); font-weight: 700; line-height: 1.5;
+  color: var(--primary); white-space: nowrap;
+}
+.wordmark.live { font-size: 44px; }
+.wordmark .stroke {
+  overflow: hidden; max-width: 1.1em;
+  margin-inline: -1px; /* hide the seam between separately shaped spans */
+  transition: max-width .7s cubic-bezier(.2, .8, .2, 1), opacity .3s;
+}
+.wordmark.apart .stroke { max-width: .55em; opacity: 0; }
+.wordmark.apart { animation: reach 2.4s ease-in-out infinite; }
+@keyframes reach { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) {
+  .wordmark, .wordmark .stroke { animation: none !important; transition: none; }
+}
+
+/* ── Buttons ── */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; padding: 0 18px;
+  border: 0; border-radius: 10px;
+  background: var(--raised); color: var(--text);
+  font-family: inherit; font-size: 15px; font-weight: 500; line-height: 1.2;
+  cursor: pointer; white-space: nowrap;
+}
+.btn:hover { background: var(--line); }
+.btn.primary { background: var(--primary); color: var(--on-primary); }
+.btn.primary:hover { background: color-mix(in srgb, var(--primary) 88%, var(--text)); }
+.btn.big { min-height: 56px; padding: 0 26px; font-size: 17px; font-weight: 700; }
+.btn.quiet { background: none; color: var(--muted); padding: 0 8px; }
+.btn.icon { width: 44px; padding: 0; background: none; color: var(--muted); }
+.btn.icon:hover { background: var(--raised); }
+.btn svg { width: 18px; height: 18px; flex: none; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; }
+
+/* ── Text ── */
+h2 { font-size: 20px; font-weight: 700; line-height: 1.5; }
+.lead { font-size: clamp(21px, 5.6vw, 28px); font-weight: 500; line-height: 1.6; text-wrap: balance; }
+.note { font-size: 14px; color: var(--muted); }
+.status { padding: 8px 0 16px; color: var(--muted); }
+
+.home { display: grid; gap: 32px; padding-top: 12px; }
+.home .note { max-width: 46ch; }
+@media (max-width: 480px) { .home .btn { flex: 1 1 100%; } }
+
+/* ── Connecting ── */
+.panel {
+  display: grid; gap: 14px; justify-items: start;
+  margin-block: 12px 24px; padding: 22px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 16px;
+}
+.panel p { color: var(--muted); }
+.qr { justify-self: center; width: min(240px, 100%); height: auto; border-radius: 12px; }
+.link {
+  width: 100%; min-height: 44px; padding: 0 12px;
+  background: var(--bg); color: var(--text);
+  border: 1px solid var(--line); border-radius: 10px;
+  font: 14px ui-monospace, monospace; text-overflow: ellipsis;
+}
+
+/* ── Transfers ── */
+.transfers { display: grid; gap: 14px; }
+.transfers ul { display: grid; gap: 10px; padding: 0; list-style: none; }
+.transfers ul:empty { display: none; }
+.add { justify-self: start; }
+.bulk { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+  padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+}
+.about { flex: 1 1 150px; min-width: 0; display: grid; }
+.name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meta { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.row.failed .meta { color: var(--error); }
+.tools { display: flex; gap: 4px; margin-inline-start: auto; }
+.preview { width: 52px; height: 52px; border-radius: 8px; object-fit: cover; flex: none; }
+.preview.wide { width: 100%; height: auto; max-height: 280px; object-fit: contain; background: var(--raised); }
+.preview.glyph { display: grid; place-items: center; background: var(--raised); color: var(--muted); }
+progress {
+  appearance: none; width: 100%; height: 6px; margin-block: 6px 2px;
+  border: 0; border-radius: 3px; overflow: hidden; background: var(--raised);
+}
+progress::-webkit-progress-bar { background: var(--raised); }
+progress::-webkit-progress-value { background: var(--primary); }
+progress::-moz-progress-bar { background: var(--primary); }
+.paused progress { opacity: .45; }
