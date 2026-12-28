@@ -54,7 +54,8 @@ For development run `npm start` and, in a second terminal, `npm run dev`.
 
 It needs a host that runs a long-lived Node process with WebSockets, as a single
 instance (rooms live in memory). [`render.yaml`](../render.yaml) sets it up on
-Render; the `Dockerfile` works elsewhere.
+Render. The [`Dockerfile`](../Dockerfile) in the repository root works on Render
+and elsewhere.
 
 ## Test
 

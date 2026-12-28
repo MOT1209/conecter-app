@@ -1,0 +1,6 @@
+# The image only needs the web version.
+*
+!web
+web/node_modules
+web/dist
+web/test

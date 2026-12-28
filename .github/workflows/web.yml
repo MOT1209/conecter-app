@@ -2,9 +2,9 @@ name: Web
 
 on:
   push:
-    paths: ["web/**", ".github/workflows/web.yml"]
+    paths: ["web/**", "Dockerfile", ".dockerignore", ".github/workflows/web.yml"]
   pull_request:
-    paths: ["web/**", ".github/workflows/web.yml"]
+    paths: ["web/**", "Dockerfile", ".dockerignore", ".github/workflows/web.yml"]
 
 permissions:
   contents: read
@@ -31,3 +31,15 @@ jobs:
           npm install --no-save playwright
           npx playwright install --with-deps chromium
           npm run test:e2e
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t wasl-web .
+      - name: The container serves the page
+        run: |
+          docker run -d --name wasl -e PORT=10000 -p 10000:10000 wasl-web
+          curl --retry 10 --retry-delay 1 --retry-all-errors -fsS localhost:10000/ | grep 'id="root"'
+          curl -fsS localhost:10000/config.json
