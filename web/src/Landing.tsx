@@ -1,9 +1,36 @@
 import { useEffect, useState } from 'react';
-import { Check, Clipboard, Download, FileImage, Globe, Images, Monitor, ScanLine, Smartphone, Wifi } from 'lucide-react';
-import { tr } from './lib/i18n.ts';
+import QRCode from 'qrcode';
+import { Clipboard, Download, Globe, Images, Monitor, Smartphone, Wifi } from 'lucide-react';
+import { lang, tr } from './lib/i18n.ts';
 
 const REPOSITORY = 'https://github.com/MOT1209/conecter-app';
 const system = /Android/.test(navigator.userAgent) ? 'android' : /Windows/.test(navigator.userAgent) ? 'windows' : null;
+
+/** A picture of the real screen for a step; made by scripts/screens.mjs. */
+function Screen({ step }: { step: number }) {
+  return (
+    <div className="scene" aria-hidden="true">
+      {['light', 'dark'].map(theme => (
+        <img key={theme} className={theme} src={`/screens/${step}-${lang}-${theme}.webp`} alt="" width={360} height={240} loading="lazy" />
+      ))}
+    </div>
+  );
+}
+
+/** On a computer, the quickest way to get the app onto a phone. */
+function PhoneCode() {
+  const [qr, setQr] = useState('');
+  useEffect(() => {
+    QRCode.toDataURL(`${location.origin}/download/android`, { width: 240, margin: 2, color: { dark: '#101828', light: '#FFFFFF' } }).then(setQr);
+  }, []);
+  if (system === 'android') return null;
+  return (
+    <div className="phone-code">
+      {qr && <img src={qr} width={112} height={112} alt={tr('رمز QR لتنزيل تطبيق أندرويد', 'QR code that downloads the Android app')} />}
+      <span>{tr('أو صوّر الرمز بكاميرا هاتفك ليبدأ التنزيل عليه.', 'Or scan it with your phone’s camera to download it there.')}</span>
+    </div>
+  );
+}
 
 /** Everything below the tool itself, for people meeting Wasl for the first time. */
 export function Landing() {
@@ -26,19 +53,17 @@ function Steps() {
       <h2>{tr('ثلاث خطوات فقط', 'Three steps')}</h2>
       <ol className="steps">
         <li>
-          <div className="scene" aria-hidden="true">
-            <span className="sheet back" /><span className="sheet"><FileImage /></span>
-          </div>
+          <Screen step={1} />
           <h3>{tr('اختر ما تريد إرساله', 'Choose what to send')}</h3>
           <p>{tr('صورًا أو فيديو أو أي ملف، أو اكتب نصًا.', 'Photos, videos or any file, or type a text.')}</p>
         </li>
         <li>
-          <div className="scene" aria-hidden="true"><span className="scan"><ScanLine /></span><span className="digits">4 8 2 7</span></div>
+          <Screen step={2} />
           <h3>{tr('صل الجهاز الآخر', 'Connect the other device')}</h3>
           <p>{tr('يصوّر الرمز بالكاميرا، أو يفتح الرابط، أو يكتب 4 أرقام.', 'It scans the code, opens the link, or types 4 digits.')}</p>
         </li>
         <li>
-          <div className="scene" aria-hidden="true"><span className="sheet ok"><Check /></span></div>
+          <Screen step={3} />
           <h3>{tr('يضغط «قبول» ويستلم', 'They accept and receive')}</h3>
           <p>{tr('مشفّرًا، ويُستأنف وحده إن انقطع الاتصال.', 'Encrypted, and it resumes on its own if the connection drops.')}</p>
         </li>
@@ -68,8 +93,10 @@ function Apps() {
               <li><Globe /> {tr('روابط وصل تُفتح في التطبيق', 'Wasl links open in the app')}</li>
               <li><Wifi /> {tr('نقل إلى كمبيوترك دون إنترنت', 'Transfer to your computer without internet')}</li>
             </ul>
+            <img className="shot" src="/screens/android.webp" alt={tr('شاشة تطبيق أندرويد', 'The Android app')} width={270} height={600} loading="lazy" />
             <a className="btn big" href="/download/android"><Download /> {tr('تنزيل لأندرويد', 'Download for Android')}</a>
             <p>{release} {tr('أندرويد 7 أو أحدث. اسمح بالتثبيت من المتصفح عندما يسألك الهاتف.', 'Android 7 or later. Allow installing from your browser when asked.')}</p>
+            <PhoneCode />
           </article>
           <article className={system === 'windows' ? 'yours' : ''}>
             <h3><Monitor /> {tr('للكمبيوتر: ويندوز', 'Windows computer')}</h3>
@@ -78,6 +105,7 @@ function Apps() {
               <li><Clipboard /> {tr('انسخ على جهاز والصق على الآخر', 'Copy on one device, paste on the other')}</li>
               <li><Globe /> {tr('أرسل إلى أي جهاز عبر الإنترنت', 'Send to any device over the internet')}</li>
             </ul>
+            <img className="shot wide" src="/screens/windows.webp" alt={tr('شاشة تطبيق ويندوز', 'The Windows app')} width={720} height={244} loading="lazy" />
             <a className="btn big" href="/download/windows"><Download /> {tr('تنزيل لويندوز', 'Download for Windows')}</a>
             <p>{release} {tr('ويندوز 10 أو 11. إن ظهر تحذير SmartScreen فاختر «مزيد من المعلومات» ثم «تشغيل على أي حال».', 'Windows 10 or 11. If SmartScreen warns you, choose “More info”, then “Run anyway”.')}</p>
           </article>

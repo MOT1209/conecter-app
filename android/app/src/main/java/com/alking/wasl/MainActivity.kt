@@ -45,7 +45,7 @@ class MainActivity : ComponentActivity() {
     setContent {
       // The theme preference lives in settings; hoist it here so toggling it
       // repaints the whole app immediately.
-      var darkTheme by remember { mutableStateOf(true) }
+      var darkTheme by remember { mutableStateOf(false) }
       LaunchedEffect(darkTheme) {
         // Otherwise the clock and battery follow the phone's theme, not ours.
         val bars = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { darkTheme }

@@ -16,7 +16,7 @@ class SettingsRepository(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("wasl_settings", Context.MODE_PRIVATE)
 
-    private val _darkTheme = MutableStateFlow(prefs.getBoolean(KEY_DARK, true))
+    private val _darkTheme = MutableStateFlow(prefs.getBoolean(KEY_DARK, false))
     val darkTheme: StateFlow<Boolean> = _darkTheme.asStateFlow()
 
     private val _autoDiscover = MutableStateFlow(prefs.getBoolean(KEY_AUTO_DISCOVER, true))

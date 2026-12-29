@@ -9,12 +9,12 @@ val AccentGlow      = Color(0x2600BFA5)
 val AccentLight     = Color(0xFF007A6A)  // light mode version
 
 /* ── Light Mode ── */
-val BgLight         = Color(0xFFF1F5FB)
+val BgLight         = Color(0xFFFFFFFF)
 val SurfaceLight    = Color(0xFFFFFFFF)
-val Surface2Light   = Color(0xFFE4ECF7)
-val BorderLight     = Color(0xFFC8D6E8)
-val TextPrimL       = Color(0xFF0B1120)
-val TextSecL        = Color(0xFF3A5070)
+val Surface2Light   = Color(0xFFF1F3F6)
+val BorderLight     = Color(0xFFDDE3EA)
+val TextPrimL       = Color(0xFF101828)
+val TextSecL        = Color(0xFF5B6472)
 val TextDisL        = Color(0xFF7A94B0)
 
 /* ── Dark Mode ── */

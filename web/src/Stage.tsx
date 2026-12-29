@@ -1,7 +1,15 @@
+import type { CSSProperties } from 'react';
 import { tr } from './lib/i18n.ts';
 
-/** Sky, far hill. Three small landscapes stand in for someone's photos. */
+/** Sky, sky below, near hill. Small landscapes stand in for someone's photos. */
 const SCENES = [['#FFB86B', '#E4572E', '#5B2A3C'], ['#8FD3F4', '#3A7BD5', '#1F4D3A'], ['#F6D365', '#F08A5D', '#3D5A45']];
+
+/** Where each photo starts on the phone, and where it lands on the computer. */
+const PHOTOS = [
+  { scene: 0, from: [413, 240], to: [52, 104] },
+  { scene: 2, from: [413, 343], to: [206, 104] },
+  { scene: 1, from: [413, 446], to: [52, 214] },
+];
 
 function Photo({ scene, x, y, w, h }: { scene: number; x: number; y: number; w: number; h: number }) {
   return (
@@ -13,7 +21,7 @@ function Photo({ scene, x, y, w, h }: { scene: number; x: number; y: number; w: 
   );
 }
 
-/** Photos on their way from a phone to a computer. */
+/** Photos cross from a phone to a computer, one after another. */
 export function Stage() {
   return (
     <div className="stage" aria-hidden="true">
@@ -26,26 +34,24 @@ export function Stage() {
           ))}
         </defs>
         <path className="way" d="M400 500C300 505 210 470 205 392" />
-        <g className="device">
-          <path className="solid" d="M160 348H244L262 392H142Z" />
-          <rect className="body" x="33" y="85" width="338" height="260" rx="16" />
-          <Photo scene={1} x={52} y={104} w={146} h={102} /><Photo scene={2} x={206} y={104} w={146} h={102} />
-          <Photo scene={0} x={52} y={214} w={146} h={102} />
-          <rect className="body" x="398" y="208" width="162" height="352" rx="32" />
-          <Photo scene={0} x={413} y={240} w={132} h={95} /><Photo scene={2} x={413} y={343} w={132} h={95} />
-          <Photo scene={1} x={413} y={446} w={132} h={95} />
-        </g>
-        <g className="flying">
-          <g transform="rotate(-8 328 483)">
-            <rect x="260" y="434" width="136" height="100" rx="14" fill="#fff" />
-            <Photo scene={0} x={266} y={440} w={124} h={88} />
+        <path className="solid" d="M160 348H244L262 392H142Z" />
+        <rect className="body" x="33" y="85" width="338" height="260" rx="16" />
+        <rect className="body" x="398" y="208" width="162" height="352" rx="32" />
+        {PHOTOS.map(({ scene, from }) => <Photo key={scene} scene={scene} x={from[0]} y={from[1]} w={132} h={95} />)}
+        {PHOTOS.map(({ scene, from, to }, i) => (
+          <g key={scene} className="travel" style={{ '--x': `${from[0] - to[0]}px`, '--y': `${from[1] - to[1]}px`, animationDelay: `${0.5 + i * 0.7}s` } as CSSProperties}>
+            <Photo scene={scene} x={to[0]} y={to[1]} w={146} h={102} />
           </g>
-        </g>
+        ))}
         <g className="chip">
           <rect x="68" y="470" width="166" height="50" rx="16" />
           <text x="151" y="501" textAnchor="middle" direction={tr('rtl', 'ltr') as 'rtl' | 'ltr'}>
-            <tspan className="done">✓ {tr('وصلت', 'Arrived:')} </tspan>{tr('12 صورة', '12 photos')}
+            <tspan className="done">✓ {tr('وصلت', 'Arrived:')} </tspan>{tr('3 صور', '3 photos')}
           </text>
+        </g>
+        <g className="drop">
+          <rect x="12" y="12" width="568" height="576" rx="28" />
+          <text x="296" y="306" textAnchor="middle" direction={tr('rtl', 'ltr') as 'rtl' | 'ltr'}>{tr('أفلتها هنا', 'Drop them here')}</text>
         </g>
       </svg>
     </div>
