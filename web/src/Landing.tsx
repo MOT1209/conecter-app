@@ -93,7 +93,7 @@ function Apps() {
               <li><Globe /> {tr('روابط وصل تُفتح في التطبيق', 'Wasl links open in the app')}</li>
               <li><Wifi /> {tr('نقل إلى كمبيوترك دون إنترنت', 'Transfer to your computer without internet')}</li>
             </ul>
-            <img className="shot" src="/screens/android.webp" alt={tr('شاشة تطبيق أندرويد', 'The Android app')} width={270} height={600} loading="lazy" />
+            <img className="shot" src="/screens/android.webp" alt={tr('شاشة تطبيق أندرويد', 'The Android app')} width={405} height={600} loading="lazy" />
             <a className="btn big" href="/download/android"><Download /> {tr('تنزيل لأندرويد', 'Download for Android')}</a>
             <p>{release} {tr('أندرويد 7 أو أحدث. اسمح بالتثبيت من المتصفح عندما يسألك الهاتف.', 'Android 7 or later. Allow installing from your browser when asked.')}</p>
             <PhoneCode />
