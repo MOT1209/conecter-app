@@ -16,7 +16,7 @@ const iceServers = process.env.ICE_SERVERS
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.woff': 'font/woff',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.woff': 'font/woff',
   '.json': 'application/json', '.webmanifest': 'application/manifest+json',
 };
 const HEADERS = {
