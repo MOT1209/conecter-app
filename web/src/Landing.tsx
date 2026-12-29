@@ -39,7 +39,7 @@ function Steps() {
         </li>
         <li>
           <div className="scene" aria-hidden="true"><span className="sheet ok"><Check /></span></div>
-          <h3>{tr('يوافق فيصل الملف', 'It accepts, and the file arrives')}</h3>
+          <h3>{tr('يضغط «قبول» ويستلم', 'They accept and receive')}</h3>
           <p>{tr('مشفّرًا، ويُستأنف وحده إن انقطع الاتصال.', 'Encrypted, and it resumes on its own if the connection drops.')}</p>
         </li>
       </ol>
@@ -47,7 +47,6 @@ function Steps() {
   );
 }
 
-/** A phone and a computer, joined by the long stroke of the name. */
 function Apps() {
   const [version, setVersion] = useState<string | null>(null);
   useEffect(() => {
@@ -60,29 +59,6 @@ function Apps() {
         <h2>{tr('حمّل وصل على هاتفك وكمبيوترك', 'Get Wasl on your phone and computer')}</h2>
         <p className="sub">{tr('الموقع يكفي للإرسال. والتطبيق يضيف المشاركة من المعرض، والنقل على الشبكة نفسها دون إنترنت.',
           'The site is enough to send. The app adds sharing from your gallery, and transfers on the same network without internet.')}</p>
-
-        <div className="pair" aria-hidden="true">
-          <div className="phone">
-            <div className="screen">
-              <b>{tr('وصل', 'Wasl')}</b>
-              <span className="tile on"><Globe /> {tr('إلى أي جهاز', 'Any device')}</span>
-              <span className="tile"><Wifi /> {tr('على شبكتي', 'My network')}</span>
-              <span className="line" /><span className="line short" />
-            </div>
-          </div>
-          <div className="wire"><span className="parcel"><FileImage /></span></div>
-          <div className="window">
-            <div className="bar"><i /><i /><i /></div>
-            <div className="body">
-              <div className="side"><b>{tr('وصل', 'Wasl')}</b><span className="on" /><span /><span /></div>
-              <div className="main">
-                <span className="file"><FileImage /><span><span className="line" /><span className="track"><span /></span></span></span>
-                <span className="file"><Check /><span className="line" /></span>
-                <span className="file"><Check /><span className="line short" /></span>
-              </div>
-            </div>
-          </div>
-        </div>
 
         <div className="cards">
           <article className={system === 'android' ? 'yours' : ''}>

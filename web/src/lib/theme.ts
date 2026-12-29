@@ -8,7 +8,7 @@ const dark = matchMedia('(prefers-color-scheme: dark)');
 function show(theme: Theme) {
   document.documentElement.dataset.theme = theme;
   for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name=theme-color]')) {
-    meta.content = theme === 'dark' ? '#0B1120' : '#F1F5FB';
+    meta.content = theme === 'dark' ? '#0B1120' : '#FFFFFF';
   }
 }
 

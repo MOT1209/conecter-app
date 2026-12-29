@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { ArrowDownToLine, ArrowUpFromLine, Bell, Check, Copy, Download, Moon, Pencil, Plus, Send, Share2, Smartphone, Sun, Trash2, Users } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, Bell, Check, Copy, Monitor, Moon, Pencil, Plus, Send, Share2, Smartphone, Sun, Trash2, Users } from 'lucide-react';
 import QRCode from 'qrcode';
 import { isSecret, newSecret } from './lib/room.ts';
 import { offerCode, parseCode, redeemCode, type JoinError, type Request } from './lib/code.ts';
@@ -17,6 +17,7 @@ import { GroupHost } from './GroupHost.tsx';
 import { History } from './History.tsx';
 import { Landing } from './Landing.tsx';
 import { Pictures } from './Pictures.tsx';
+import { Stage } from './Stage.tsx';
 import { Row, SaveButton, Size, TextRow, useCopied } from './Rows.tsx';
 import { useGroup, useMembership } from './useGroup.ts';
 import { useInstall } from './lib/install.ts';
@@ -158,7 +159,12 @@ export function App() {
         <Wordmark progress={progress} arrived={arrived} state={!secret ? null : hosted ? (hosting.members.some(m => m.state === 'connected') ? 'connected' : 'waiting') : state} />
         <nav className="controls">
           {secret ? <button className="btn quiet" onClick={leave}>{tr('إنهاء الاتصال', 'End')}</button>
-            : !embedded && <a className="btn quiet" href="#apps"><Download /> {tr('التطبيقات', 'Get the apps')}</a>}
+            : !embedded && (
+              <>
+                <a className="btn quiet" href="#apps">{tr('التطبيقات', 'Get the apps')}</a>
+                <a className="btn quiet wide" href="#faq">{tr('أسئلة شائعة', 'Questions')}</a>
+              </>
+            )}
           <ThemeButton />
           {!secret && <button className="btn quiet" lang={lang === 'ar' ? 'en' : 'ar'} onClick={switchLang}>{tr('English', 'العربية')}</button>}
         </nav>
@@ -406,10 +412,10 @@ function Home({ onFiles, devices, presence, onOpen, onChange }: {
     <>
       <section className="home">
         <div className="intro">
-          <p className="lead">{tr('أرسل صورك وفيديوهاتك وأي ملف إلى أي جهاز، مهما كانت المسافة.', 'Send photos, videos and any file to any device, near or far.')}</p>
-          <p className="note">
-            {tr('يفتح الطرف الآخر رابطًا من هاتفه أو كمبيوتره، بلا تثبيت ولا حساب.',
-              'The other person opens a link on their phone or computer. No install, no account.')}
+          <h2 className="title">{tr('صورك تنتقل من الهاتف إلى الكمبيوتر', 'Your photos, from phone to computer')}</h2>
+          <p className="lead">
+            {tr('أو أي ملف إلى أي جهاز عند أي شخص. يفتح رابطًا فيستلم، دون تثبيت ولا حساب.',
+              'Or any file to any device, anyone’s. They open a link and receive. No install, no account.')}
           </p>
           {devices.length > 0 && (
             <Devices title={tr('أجهزتك', 'Your devices')} devices={devices} presence={presence} onOpen={onOpen} onChange={onChange} />
@@ -425,12 +431,19 @@ function Home({ onFiles, devices, presence, onOpen, onChange }: {
             </button>
           </div>
           <JoinByCode />
+          {!embedded && (
+            <p className="get">
+              <a href="/download/android"><Smartphone /> {tr('تنزيل لأندرويد', 'Get it for Android')}</a>
+              <a href="/download/windows"><Monitor /> {tr('تنزيل لويندوز', 'Get it for Windows')}</a>
+            </p>
+          )}
           <details className="fold more">
             <summary>{tr('المزيد: نص، تسجيل صوتي، مجلد', 'More: text, voice, folder')}</summary>
             <Composer onSend={text => onFiles([text])} />
             <Sources onFiles={onFiles} />
           </details>
         </div>
+        {!embedded && <Stage />}
         <div className="extras">
           <KeptFiles />
           <History />
