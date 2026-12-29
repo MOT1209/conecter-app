@@ -1,3 +1,4 @@
+import { checkForUpdate } from './lib/updater';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
@@ -42,7 +43,7 @@ interface DeviceConnectedEvent {
 function AppInner() {
   const { toast } = useToast();
   const [page, setPage] = useState<Page>('dashboard');
-  const [theme, setTheme] = useState<Theme>('dark');
+  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('wasl.theme') === 'light' ? 'light' : 'dark'));
   const [transfers, setTransfers] = useState<Transfer[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [systemInfo, setSystemInfo] = useState<SystemInfoResult | null>(null);
@@ -56,7 +57,14 @@ function AppInner() {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('wasl.theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    void checkForUpdate().then(update => {
+      if (update) toastRef.current(`يتوفر وصل ${update.version}. تجده في الإعدادات.`, 'info');
+    });
+  }, []);
 
   const fetchTransfers = useCallback(async () => {
     try {
@@ -223,6 +231,10 @@ function AppInner() {
     }
   }, []);
 
+  const openInternet = () => {
+    invoke('open_internet', { theme }).catch(err => toast('تعذّر فتح النافذة: ' + String(err), 'error'));
+  };
+
   const handleTheme = (t: Theme) => {
     setTheme(t);
     toast(t === 'dark' ? 'الوضع الداكن' : 'الوضع الفاتح', 'info');
@@ -235,7 +247,7 @@ function AppInner() {
         onNavigate={setPage}
         connectedDevices={devices}
         onAddDevice={() => { setPage('dashboard'); }}
-        onInternet={() => invoke('open_internet').catch(err => toast('تعذّر فتح النافذة: ' + String(err), 'error'))}
+        onInternet={openInternet}
       />
       <main className="app-content">
         {page === 'dashboard' && (
@@ -245,6 +257,7 @@ function AppInner() {
             systemInfo={systemInfo}
             onRefresh={fetchTransfers}
             onControlTransfer={controlTransfer}
+            onInternet={openInternet}
             loading={!booted}
           />
         )}

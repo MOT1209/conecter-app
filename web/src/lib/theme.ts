@@ -2,10 +2,14 @@
 const KEY = 'wasl-theme';
 type Theme = 'light' | 'dark';
 
-const system = () => (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-export const currentTheme = (): Theme => (localStorage.getItem(KEY) as Theme | null) ?? system();
+/** Our apps open the site in the theme they are in. */
+const inherited = new URLSearchParams(location.search).get('theme');
 
-export function applyTheme(theme: Theme | null = localStorage.getItem(KEY) as Theme | null) {
+const system = () => (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+const chosen = () => (inherited ?? localStorage.getItem(KEY)) as Theme | null;
+export const currentTheme = (): Theme => chosen() ?? system();
+
+export function applyTheme(theme: Theme | null = chosen()) {
   if (theme !== 'light' && theme !== 'dark') return;
   localStorage.setItem(KEY, theme);
   document.documentElement.style.colorScheme = theme;

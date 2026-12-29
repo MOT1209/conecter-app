@@ -172,8 +172,20 @@
 .dashboard__left { display: flex; flex-direction: column; gap: var(--space-4); }
 .dashboard__right { display: flex; flex-direction: column; gap: var(--space-5); }
 
-.dashboard__actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
-.dashboard__action-btn { width: 100%; }
+.dashboard__ask { font: var(--type-display); font-size: 28px; color: var(--color-text-primary); margin-bottom: var(--space-4); }
+.dashboard__choices { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); margin-bottom: var(--space-6); }
+.choice {
+  display: grid; justify-items: start; gap: 4px; padding: 22px;
+  border: 1px solid var(--color-border); border-radius: 18px;
+  background: var(--color-surface-2); color: var(--color-text-primary);
+  font: var(--type-body); text-align: start; cursor: pointer;
+}
+.choice strong { margin-top: 14px; font-size: 22px; line-height: 1.4; }
+.choice span { font: var(--type-body-sm); color: var(--color-text-secondary); max-width: 44ch; }
+.choice:hover { border-color: var(--color-primary); }
+.choice--primary { background: var(--color-primary); border-color: transparent; color: #fff; }
+[data-theme='dark'] .choice--primary { color: #06251F; }
+.choice--primary span { color: inherit; }
 
 /* QR Card */
 .qr-card { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); }

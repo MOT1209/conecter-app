@@ -27,14 +27,18 @@ fn open_in_browser(app: &AppHandle, url: &Url) {
 
 // Async, because creating a window in a synchronous command deadlocks on Windows.
 #[tauri::command]
-pub async fn open_internet(app: AppHandle) -> Result<(), String> {
+pub async fn open_internet(app: AppHandle, theme: String) -> Result<(), String> {
     // Closing only hides it (see on_window_event), so transfers carry on.
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.unminimize();
         window.show().map_err(|e| e.to_string())?;
         return window.set_focus().map_err(|e| e.to_string());
     }
-    let site = Url::parse(SITE).map_err(|e| e.to_string())?;
+    let mut site = Url::parse(SITE).map_err(|e| e.to_string())?;
+    // The site hides its download section in here and starts in the app's theme.
+    site.query_pairs_mut()
+        .append_pair("app", "windows")
+        .append_pair("theme", if theme == "light" { "light" } else { "dark" });
     let (for_links, for_windows) = (app.clone(), app.clone());
     WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::External(site))
         .title("وصل عبر الإنترنت")

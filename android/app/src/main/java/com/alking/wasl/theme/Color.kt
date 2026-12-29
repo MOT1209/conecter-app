@@ -6,7 +6,7 @@ import androidx.compose.ui.graphics.Color
 val Accent          = Color(0xFF00BFA5)
 val AccentDim       = Color(0xFF007F6E)
 val AccentGlow      = Color(0x2600BFA5)
-val AccentLight     = Color(0xFF009E89)  // light mode version
+val AccentLight     = Color(0xFF007A6A)  // light mode version
 
 /* ── Light Mode ── */
 val BgLight         = Color(0xFFF1F5FB)

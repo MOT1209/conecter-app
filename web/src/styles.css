@@ -226,6 +226,7 @@ h2 { font-size: 20px; font-weight: 700; line-height: 1.5; }
 .pictures { display: inline-flex; gap: 8px; font-size: 30px; line-height: 1.3; }
 .about .pictures { font-size: 20px; }
 .notify { margin-bottom: 12px; }
+.save-device { margin-bottom: 20px; }
 .relayed { margin-bottom: 16px; }
 
 /* ── Saved devices ── */
@@ -267,7 +268,7 @@ h2 { font-size: 20px; font-weight: 700; line-height: 1.5; }
 .hint { margin-top: 8px; font-size: 14px; color: var(--muted); }
 .hint.error { color: var(--error); }
 .request { width: 100%; display: grid; gap: 12px; padding: 16px; border: 2px solid var(--primary); border-radius: 12px; }
-.status + :is(.request, .hint, .save-device) { margin-bottom: 20px; }
+.status + :is(.request, .hint) { margin-bottom: 20px; }
 
 .members { margin-top: 16px; }
 .several { width: 100%; margin-bottom: 24px; }

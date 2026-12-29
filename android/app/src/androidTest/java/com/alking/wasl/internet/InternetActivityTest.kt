@@ -1,6 +1,7 @@
 package com.alking.wasl.internet
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Environment
 import android.provider.MediaStore
 import android.view.ViewGroup
@@ -63,6 +64,26 @@ class InternetActivityTest {
             val saved = waitFor("the file in Downloads") { download("تجربة.bin") }
             assertEquals(2_000_000, saved.size)
             assertTrue("content differs", saved.indices.all { saved[it] == (it * 7).toByte() })
+        }
+    }
+
+    @Test fun sendsWhatTheGalleryShares() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val uri = context.contentResolver.insert(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            android.content.ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "from-gallery.jpg")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            },
+        )!!
+        context.contentResolver.openOutputStream(uri)!!.use { it.write(ByteArray(5000)) }
+        val intent = Intent(context, InternetActivity::class.java)
+            .setAction(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, uri)
+        ActivityScenario.launch<InternetActivity>(intent).use { scenario ->
+            scenario.onActivity { activity = it }
+            val app = onMain { find(activity.window.decorView as ViewGroup)!! }
+            until(app, "document.querySelector('.row .name')?.innerText.startsWith('from-gallery') === true")
+            until(app, "!!document.querySelector('input.link')")
         }
     }
 

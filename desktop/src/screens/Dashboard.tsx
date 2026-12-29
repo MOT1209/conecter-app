@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Upload, Download, FolderOpen, X, Send, Wifi, Clipboard } from 'lucide-react';
+import { Globe, Upload, FolderOpen, X, Send, Wifi, Clipboard } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
@@ -30,6 +30,7 @@ interface Props {
   systemInfo: SystemInfo | null;
   onRefresh: () => void;
   onControlTransfer: (transferId: string, action: 'PAUSE' | 'RESUME' | 'CANCEL') => void;
+  onInternet: () => void;
   loading?: boolean;
 }
 
@@ -41,7 +42,7 @@ interface SelectedFile {
   size: number;
 }
 
-export function Dashboard({ devices, transfers, systemInfo, onRefresh, onControlTransfer, loading }: Props) {
+export function Dashboard({ devices, transfers, systemInfo, onRefresh, onControlTransfer, onInternet, loading }: Props) {
   const { toast } = useToast();
   const [dropState, setDropState] = useState<DropState>('empty');
   const [selectedFiles, setSelectedFiles] = useState<SelectedFile[]>([]);
@@ -237,6 +238,21 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh, onControl
 
   return (
     <div className="dashboard">
+      {/* One question first: where is the other device? */}
+      <h1 className="dashboard__ask">أين الجهاز الآخر؟</h1>
+      <div className="dashboard__choices">
+        <button className="choice choice--primary" onClick={onInternet}>
+          <Globe size={26} />
+          <strong>في أي مكان</strong>
+          <span>أرسل واستقبل عبر الإنترنت برابط أو رقم من 4 خانات. يكفي أن يكون لديه متصفح.</span>
+        </button>
+        <button className="choice" onClick={pickFiles}>
+          <Wifi size={26} />
+          <strong>على شبكتي</strong>
+          <span>اختر ملفات لهاتف أندرويد عليه وصل، دون إنترنت. الاستقبال يعمل وحده ما دام وصل مفتوحًا.</span>
+        </button>
+      </div>
+
       {/* Connection Banner */}
       {connectedDevices.length > 0 ? (
         <div className="connection-banner connection-banner--connected">
@@ -255,15 +271,6 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh, onControl
       <div className="dashboard__grid">
         {/* Left Column */}
         <div className="dashboard__left">
-          <div className="dashboard__actions">
-            <button className="dashboard__action-btn btn btn-primary btn-lg" onClick={pickFiles}>
-              <Upload size={20} /> اختيار ملفات
-            </button>
-            <button className="dashboard__action-btn btn btn-secondary btn-lg" onClick={() => toast('ميزة الاستقبال قيد التطوير', 'info')}>
-              <Download size={20} /> استقبال
-            </button>
-          </div>
-
           {/* QR Pairing — generated locally */}
           <div className="card qr-card">
             <div className="section-title">ربط جهاز جديد</div>
@@ -373,7 +380,7 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh, onControl
               <div className="drop-zone__empty">
                 <FolderOpen size={40} className="drop-zone__icon" />
                 <span className="drop-zone__title">اختر ملفات للإرسال</span>
-                <span className="drop-zone__sub text-secondary">اضغط هنا أو استخدم زر "اختيار ملفات"</span>
+                <span className="drop-zone__sub text-secondary">اضغط هنا أو اسحب الملفات وأفلتها</span>
               </div>
             )}
 

@@ -16,9 +16,9 @@ import androidx.compose.ui.unit.dp
 private data class OnboardPage(val emoji: String, val title: String, val subtitle: String)
 
 private val PAGES = listOf(
-    OnboardPage("📱 ─ 💻", "اربط أجهزتك", "صل هاتفك بجهاز الكمبيوتر عبر\nشبكة Wi-Fi المحلية بدون إنترنت"),
-    OnboardPage("📁 →→→ 💻", "أرسل الملفات بسرعة", "صور، فيديوهات، مستندات — كل شيء\nبضغطة واحدة وبأقصى سرعة"),
-    OnboardPage("💻 →→→ 📱", "استقبل الملفات بسهولة", "اقبل أو ارفض أي ملف قادم\nمع إشعار فوري وواضح"),
+    OnboardPage("🌍", "أرسل إلى أي جهاز", "شارك رابطًا أو رقمًا من 4 خانات،\nولا يحتاج الطرف الآخر إلى تثبيت شيء"),
+    OnboardPage("🖼️", "شارك من المعرض", "اختر صورك واضغط «مشاركة»\nثم «وصل»"),
+    OnboardPage("💻", "كمبيوترك على الشبكة نفسها", "ثبّت وصل على ويندوز\nوانقل الملفات دون إنترنت"),
 )
 
 @Composable

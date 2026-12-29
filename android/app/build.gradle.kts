@@ -31,6 +31,7 @@ android {
         // Wasl's web version, shown for sending over the internet.
         val siteUrl = (project.findProperty("siteUrl") as String?) ?: "https://conecter-app.onrender.com"
         buildConfigField("String", "SITE_URL", "\"$siteUrl\"")
+        manifestPlaceholders["siteHost"] = java.net.URI(siteUrl).host
     }
 
     signingConfigs {
