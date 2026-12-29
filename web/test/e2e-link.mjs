@@ -78,7 +78,7 @@ async function relayed() {
   await b.goto(await a.getByLabel('رابط الاتصال').inputValue());
   await row(b, 'offered').getByRole('button', { name: 'قبول' }).click({ timeout: 45_000 });
   await b.getByText('عبر خادمنا').waitFor();
-  await b.waitForFunction(() => document.querySelector('.wordmark.moving'), null, { polling: 5 });
+  await b.waitForFunction(() => document.querySelector('.wordmark.moving') && document.querySelector('.overall'), null, { polling: 5 });
   await row(b, 'done').waitFor();
   await row(a, 'done').waitFor();
   assert.equal(await pictures(a), await pictures(b));
@@ -110,8 +110,22 @@ async function refused() {
   console.log('ok - starts over at once when the browser refuses to connect');
 }
 
+async function pictureBatch() {
+  const [a, b] = [await open(), await open()];
+  await a.goto(BASE);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==', 'base64');
+  await a.locator('input[type=file][multiple]:not([webkitdirectory])').first().setInputFiles(
+    ['واحد.png', 'اثنان.png'].map(name => ({ name, mimeType: 'image/png', buffer: png })));
+  await b.goto(await a.getByLabel('رابط الاتصال').inputValue());
+  await b.getByRole('button', { name: 'قبول الكل' }).click();
+  await b.locator('.gallery img').nth(1).waitFor();
+  await b.locator('.burst').waitFor({ state: 'attached' });
+  await shot(b, '32-pictures');
+  console.log('ok - received pictures show side by side, with a little celebration');
+}
+
 try {
-  await Promise.all([onceOnly(), relayed(), refused()]);
+  await Promise.all([onceOnly(), relayed(), refused(), pictureBatch()]);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

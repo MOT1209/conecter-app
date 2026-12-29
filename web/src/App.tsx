@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { ArrowDownToLine, ArrowUpFromLine, Bell, Check, Copy, Download, Moon, Pencil, Plus, Send, Share2, Smartphone, Sun, Trash2, Users } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, Bell, Check, Copy, Lock, Monitor, Moon, Pencil, Plus, RotateCw, Send, Share2, Smartphone, Sun, Trash2, Users, UserX } from 'lucide-react';
 import QRCode from 'qrcode';
 import { isSecret, newSecret } from './lib/room.ts';
 import { offerCode, parseCode, redeemCode, type JoinError, type Request } from './lib/code.ts';
@@ -17,6 +17,9 @@ import { GroupHost } from './GroupHost.tsx';
 import { History } from './History.tsx';
 import { Landing } from './Landing.tsx';
 import { Pictures } from './Pictures.tsx';
+import { Stage } from './Stage.tsx';
+import { Waiting } from './Waiting.tsx';
+import { Celebration, Gallery, Overall } from './Moving.tsx';
 import { Row, SaveButton, Size, TextRow, useCopied } from './Rows.tsx';
 import { useGroup, useMembership } from './useGroup.ts';
 import { useInstall } from './lib/install.ts';
@@ -158,7 +161,12 @@ export function App() {
         <Wordmark progress={progress} arrived={arrived} state={!secret ? null : hosted ? (hosting.members.some(m => m.state === 'connected') ? 'connected' : 'waiting') : state} />
         <nav className="controls">
           {secret ? <button className="btn quiet" onClick={leave}>{tr('إنهاء الاتصال', 'End')}</button>
-            : !embedded && <a className="btn quiet" href="#apps"><Download /> {tr('التطبيقات', 'Get the apps')}</a>}
+            : !embedded && (
+              <>
+                <a className="btn quiet" href="#apps">{tr('التطبيقات', 'Get the apps')}</a>
+                <a className="btn quiet wide" href="#faq">{tr('أسئلة شائعة', 'Questions')}</a>
+              </>
+            )}
           <ThemeButton />
           {!secret && <button className="btn quiet" lang={lang === 'ar' ? 'en' : 'ar'} onClick={switchLang}>{tr('English', 'العربية')}</button>}
         </nav>
@@ -406,10 +414,10 @@ function Home({ onFiles, devices, presence, onOpen, onChange }: {
     <>
       <section className="home">
         <div className="intro">
-          <p className="lead">{tr('أرسل صورك وفيديوهاتك وأي ملف إلى أي جهاز، مهما كانت المسافة.', 'Send photos, videos and any file to any device, near or far.')}</p>
-          <p className="note">
-            {tr('يفتح الطرف الآخر رابطًا من هاتفه أو كمبيوتره، بلا تثبيت ولا حساب.',
-              'The other person opens a link on their phone or computer. No install, no account.')}
+          <h2 className="title">{tr('صورك تنتقل من الهاتف إلى الكمبيوتر', 'Your photos, from phone to computer')}</h2>
+          <p className="lead">
+            {tr('أو أي ملف إلى أي جهاز عند أي شخص. يفتح رابطًا فيستلم، دون تثبيت ولا حساب.',
+              'Or any file to any device, anyone’s. They open a link and receive. No install, no account.')}
           </p>
           {devices.length > 0 && (
             <Devices title={tr('أجهزتك', 'Your devices')} devices={devices} presence={presence} onOpen={onOpen} onChange={onChange} />
@@ -425,12 +433,24 @@ function Home({ onFiles, devices, presence, onOpen, onChange }: {
             </button>
           </div>
           <JoinByCode />
+          <ul className="promises">
+            <li><Lock /> {tr('مشفّر من جهاز إلى جهاز', 'Encrypted end to end')}</li>
+            <li><UserX /> {tr('بلا حساب', 'No account')}</li>
+            <li><RotateCw /> {tr('يُكمل إن انقطع', 'Resumes if cut off')}</li>
+          </ul>
+          {!embedded && (
+            <p className="get">
+              <a href="/download/android"><Smartphone /> {tr('تنزيل لأندرويد', 'Get it for Android')}</a>
+              <a href="/download/windows"><Monitor /> {tr('تنزيل لويندوز', 'Get it for Windows')}</a>
+            </p>
+          )}
           <details className="fold more">
             <summary>{tr('المزيد: نص، تسجيل صوتي، مجلد', 'More: text, voice, folder')}</summary>
             <Composer onSend={text => onFiles([text])} />
             <Sources onFiles={onFiles} />
           </details>
         </div>
+        {!embedded && <Stage />}
         <div className="extras">
           <KeptFiles />
           <History />
@@ -603,7 +623,7 @@ function Code({ secret }: { secret: string }) {
   return (
     <p className="code">
       {tr('أو اكتب هذا الرقم في الصفحة الأولى على الجهاز الآخر:', 'Or enter this code on the first page of the other device:')}
-      <bdi>{code ?? '····'}</bdi>
+      <bdi dir="ltr">{[...(code ?? '····')].map((digit, i) => <span key={i}>{digit}</span>)}</bdi>
     </p>
   );
 }
@@ -618,7 +638,8 @@ function Invite({ secret }: { secret: string }) {
 
   return (
     <>
-      {qr && <img className="qr" src={qr} width={240} height={240} alt={tr('رمز QR يفتح رابط الاتصال', 'QR code that opens the link')} />}
+      <Waiting />
+      {qr && <img className="qr" src={qr} width={280} height={280} alt={tr('رمز QR يفتح رابط الاتصال', 'QR code that opens the link')} />}
       <Code secret={secret} />
       <input className="link" dir="ltr" readOnly value={url} aria-label={tr('رابط الاتصال', 'Connection link')} onFocus={e => e.target.select()} />
       <div className="actions">
@@ -640,6 +661,7 @@ function TransferList({ transfers, accept, cancel, connected, onFiles }: {
   transfers: Transfer[]; accept: (key: string) => void; cancel: (key: string) => void;
   connected: boolean; onFiles: (files: Item[]) => void;
 }) {
+  const progress = useProgress(transfers);
   const offers = transfers.filter(t => t.direction === 'in' && t.status === 'offered');
   const received = transfers.filter(t => t.blob);
   return (
@@ -650,6 +672,9 @@ function TransferList({ transfers, accept, cancel, connected, onFiles }: {
           <button className="btn primary" onClick={() => offers.forEach(t => accept(t.key))}>{tr('قبول الكل', 'Accept all')}</button>
         </div>
       )}
+      {progress !== null && <Overall transfers={transfers} progress={progress} />}
+      <Celebration transfers={transfers} />
+      <Gallery transfers={transfers} />
       {received.length > 1 && (
         <div className="bulk">
           <span>{tr('ملفات مستلمة:', 'Files received:')} {received.length}</span>

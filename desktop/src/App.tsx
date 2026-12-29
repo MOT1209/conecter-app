@@ -43,7 +43,7 @@ interface DeviceConnectedEvent {
 function AppInner() {
   const { toast } = useToast();
   const [page, setPage] = useState<Page>('dashboard');
-  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('wasl.theme') === 'light' ? 'light' : 'dark'));
+  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('wasl.theme') === 'dark' ? 'dark' : 'light'));
   const [transfers, setTransfers] = useState<Transfer[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [systemInfo, setSystemInfo] = useState<SystemInfoResult | null>(null);

@@ -6,17 +6,18 @@
   --color-primary-hover:  #00665A;
   --color-primary-soft:   rgba(0, 122, 106, 0.12);
   --color-secondary:      #009E89;
+  --color-tint:           #EEF7F5;
   --color-error-hover:    #B91C1C;
 
   /* ── Backgrounds ── */
-  --color-bg:             #F1F5FB;
+  --color-bg:             #FFFFFF;
   --color-surface:        #FFFFFF;
-  --color-surface-2:      #E4ECF7;
-  --color-border:         #C8D6E8;
+  --color-surface-2:      #F1F3F6;
+  --color-border:         #DDE3EA;
 
   /* ── Text ── */
-  --color-text-primary:   #0B1120;
-  --color-text-secondary: #3A5070;
+  --color-text-primary:   #101828;
+  --color-text-secondary: #5B6472;
   --color-text-disabled:  #7A94B0;
 
   /* ── Semantic ── */
@@ -56,7 +57,7 @@
   --space-16: 64px;
 
   /* ── Typography ── */
-  --font-sans: 'IBM Plex Sans Arabic', 'Inter', 'Segoe UI', Tahoma, system-ui, -apple-system, sans-serif;
+  --font-sans: 'Readex Pro', 'Segoe UI', Tahoma, system-ui, -apple-system, sans-serif;
   --font-mono: 'IBM Plex Mono', 'DM Mono', ui-monospace, 'JetBrains Mono', monospace;
 
   --type-display: 700 28px/1.35 var(--font-sans);
@@ -76,6 +77,7 @@
 
 /* ── Dark Mode ── */
 [data-theme="dark"] {
+  --color-tint:           #101C2A;
   --color-primary:        #00BFA5;
   --color-primary-hover:  #007F6E;
   --color-primary-soft:   rgba(0, 191, 165, 0.15);
