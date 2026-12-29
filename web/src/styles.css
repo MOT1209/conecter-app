@@ -114,11 +114,11 @@ h2 { font-size: 20px; font-weight: 700; line-height: 1.5; }
 .status { padding: 8px 0 16px; color: var(--muted); }
 
 /* ── First page ── */
-.home { display: grid; gap: 28px; padding-block: 4px 56px; }
+.home { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; padding-block: 4px 56px; }
 .intro { display: grid; gap: 14px; align-content: start; }
 .intro .note { max-width: 46ch; font-size: 15px; }
 .tool, .extras { display: grid; gap: 14px; align-content: start; min-width: 0; }
-.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .choice {
   display: grid; justify-items: start; gap: 2px; padding: 20px;
   border: 0; border-radius: 18px; background: var(--raised); color: var(--text);

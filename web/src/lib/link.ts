@@ -175,25 +175,28 @@ export class Link {
     if (message.from !== this.remote || message.to !== this.me || !this.pc) return;
 
     const { pc } = this;
-    await this.step(pc, async () => {
-      if (message.kind === 'description') {
-        await pc.setRemoteDescription(message.description);
-        if (message.description.type === 'offer') {
-          await pc.setLocalDescription();
-          this.sendDescription();
-        }
-      } else {
-        await pc.addIceCandidate(message.candidate);
+    if (message.kind === 'candidate') {
+      // Others may still work.
+      await pc.addIceCandidate(message.candidate).catch(error => console.warn('[link]', error));
+      return;
+    }
+    await this.describe(pc, async () => {
+      await pc.setRemoteDescription(message.description);
+      if (message.description.type === 'offer') {
+        await pc.setLocalDescription();
+        this.sendDescription();
       }
     });
   }
 
-  /** A connection given up halfway through a step fails that step, which is fine. */
-  private async step(pc: RTCPeerConnection, work: () => Promise<void>) {
+  /** Browsers now and then refuse a description; starting over beats waiting for the timeout. */
+  private async describe(pc: RTCPeerConnection, work: () => Promise<void>) {
     try {
       await work();
     } catch (error) {
-      if (this.pc === pc) throw error;
+      if (this.pc !== pc) return; // given up in the meantime
+      console.warn('[link]', error);
+      this.restart(false);
     }
   }
 
@@ -256,7 +259,7 @@ export class Link {
     channel.onclose = () => { if (this.pc === pc) this.restart(); };
 
     if (this.me > remote) {
-      await this.step(pc, async () => {
+      await this.describe(pc, async () => {
         await pc.setLocalDescription();
         this.sendDescription();
       });
@@ -285,7 +288,8 @@ export class Link {
     if (wasOpen) this.events.lost();
   }
 
-  private restart() {
+  /** `blocked`: the network may be the reason, so go through the server next. */
+  private restart(blocked = true) {
     if (this.closed) return;
     // One that worked for a while is tried the same way again.
     const worked = this.channel !== null;
@@ -293,7 +297,7 @@ export class Link {
     this.dropPeer();
     this.me = crypto.randomUUID();
     if (this.peerPresent && !worked) this.attempts++;
-    this.wantRelay = worked ? relayed : this.attempts > 0;
+    this.wantRelay = worked ? relayed : this.attempts > (blocked ? 0 : 1);
     if (this.peerPresent && this.attempts > MAX_ATTEMPTS) { this.events.state('failed'); return; }
     if (this.peerPresent) this.hello();
     this.report();

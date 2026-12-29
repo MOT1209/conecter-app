@@ -91,8 +91,27 @@ async function relayed() {
   console.log('ok - works through the server when networks block a direct connection');
 }
 
+async function refused() {
+  const [a, b] = [await open(), await open()];
+  for (const page of [a, b]) {
+    await page.addInitScript(() => {
+      const set = RTCPeerConnection.prototype.setLocalDescription;
+      RTCPeerConnection.prototype.setLocalDescription = function () {
+        RTCPeerConnection.prototype.setLocalDescription = set;
+        return Promise.reject(new DOMException('refused once', 'OperationError'));
+      };
+    });
+  }
+  await a.goto(BASE);
+  await pick(a, 'ثانية.txt', Buffer.from('مرتين'));
+  await b.goto(await a.getByLabel('رابط الاتصال').inputValue());
+  await row(b, 'offered').waitFor({ timeout: 12_000 }); // before the 15 s timeout
+  assert.equal(await b.getByText('عبر خادمنا').count(), 0, 'still direct');
+  console.log('ok - starts over at once when the browser refuses to connect');
+}
+
 try {
-  await Promise.all([onceOnly(), relayed()]);
+  await Promise.all([onceOnly(), relayed(), refused()]);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
