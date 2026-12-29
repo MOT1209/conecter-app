@@ -174,14 +174,26 @@ export class Link {
     }
     if (message.from !== this.remote || message.to !== this.me || !this.pc) return;
 
-    if (message.kind === 'description') {
-      await this.pc.setRemoteDescription(message.description);
-      if (message.description.type === 'offer') {
-        await this.pc.setLocalDescription();
-        this.sendDescription();
+    const { pc } = this;
+    await this.step(pc, async () => {
+      if (message.kind === 'description') {
+        await pc.setRemoteDescription(message.description);
+        if (message.description.type === 'offer') {
+          await pc.setLocalDescription();
+          this.sendDescription();
+        }
+      } else {
+        await pc.addIceCandidate(message.candidate);
       }
-    } else {
-      await this.pc.addIceCandidate(message.candidate);
+    });
+  }
+
+  /** A connection given up halfway through a step fails that step, which is fine. */
+  private async step(pc: RTCPeerConnection, work: () => Promise<void>) {
+    try {
+      await work();
+    } catch (error) {
+      if (this.pc === pc) throw error;
     }
   }
 
@@ -244,8 +256,10 @@ export class Link {
     channel.onclose = () => { if (this.pc === pc) this.restart(); };
 
     if (this.me > remote) {
-      await pc.setLocalDescription();
-      this.sendDescription();
+      await this.step(pc, async () => {
+        await pc.setLocalDescription();
+        this.sendDescription();
+      });
     }
   }
 
