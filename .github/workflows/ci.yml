@@ -181,9 +181,9 @@ jobs:
           adb exec-out screencap -p > c.png
           python3 -m pip -q install pillow; python3 -c "
           from PIL import Image
-          im=[Image.open(f).convert('RGB').resize((432,960)) for f in ('a.png','b.png','c.png')]
-          o=Image.new('RGB',(1296,960)); [o.paste(x,(i*432,0)) for i,x in enumerate(im)]; o.save('o.jpg',quality=60)"
-          echo PICSTART; base64 -w 200 o.jpg; echo PICEND
+          im=[Image.open(f).convert('RGB').resize((270,600)) for f in ('a.png','b.png','c.png')]
+          o=Image.new('RGB',(810,600)); [o.paste(x,(i*270,0)) for i,x in enumerate(im)]; o.save('o.jpg',quality=60)"
+          echo PICSTART; base64 -w 76 o.jpg; echo PICEND
 
       - name: What went wrong
         if: failure()

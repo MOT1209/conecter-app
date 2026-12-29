@@ -5,9 +5,9 @@ import '@fontsource/ibm-plex-sans-arabic/700.css';
 import './styles.css';
 import { App } from './App.tsx';
 import { inApp } from './lib/native.ts';
-import { applyTheme } from './lib/theme.ts';
+import { startTheme } from './lib/theme.ts';
 
-applyTheme();
+startTheme();
 // What our apps pass along is read by now; a reload should keep what is chosen here.
 const address = new URL(location.href);
 if (['app', 'theme'].some(key => address.searchParams.has(key))) {

@@ -10,7 +10,7 @@ import { isFinished, type Transfer } from './lib/transfers.ts';
 import { cannotDownload } from './lib/save.ts';
 import { embedded, inApp, setBusyInApp, shareInApp, takeSharedInApp } from './lib/native.ts';
 import { askToNotify, canAsk } from './lib/notify.ts';
-import { applyTheme, currentTheme } from './lib/theme.ts';
+import { chooseTheme, currentTheme } from './lib/theme.ts';
 import { GROUP_LANES, isGroup, newGroup } from './lib/group.ts';
 import { PAIR_LANES } from './lib/session.ts';
 import { GroupHost } from './GroupHost.tsx';
@@ -251,7 +251,7 @@ function ThemeButton() {
   const [theme, setTheme] = useState(currentTheme);
   const next = theme === 'dark' ? 'light' : 'dark';
   return (
-    <button className="btn icon" onClick={() => { applyTheme(next); setTheme(next); }}
+    <button className="btn icon" onClick={() => { chooseTheme(next); setTheme(next); }}
       aria-label={next === 'dark' ? tr('الوضع الداكن', 'Dark mode') : tr('الوضع الفاتح', 'Light mode')}>
       {next === 'dark' ? <Moon /> : <Sun />}
     </button>

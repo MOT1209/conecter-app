@@ -33,7 +33,9 @@ class SharedItems(private val context: Context) {
             IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty().filterNotNull()
         }
         val added = uris.filter { isForeign(it, context.packageName) }.map { uri ->
-            val type = context.contentResolver.getType(uri) ?: "application/octet-stream"
+            // The other app answers this, and may fail to.
+            val type = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+                ?: intent.type?.takeIf { '*' !in it } ?: "application/octet-stream"
             val path = "$PATH${UUID.randomUUID()}"
             files[path] = Item(uri, nameOf(uri), type)
             path

@@ -1,15 +1,28 @@
 /* Colours are the desktop app's, from desktop/src/tokens.css. */
+/* Not light-dark(): phones from before 2024 do not know it. theme.ts sets data-theme. */
 :root {
-  color-scheme: light dark;
-  --primary: light-dark(#007A6A, #00BFA5);
-  --on-primary: light-dark(#FFFFFF, #06251F);
-  --bg: light-dark(#F1F5FB, #0B1120);
-  --surface: light-dark(#FFFFFF, #131D30);
-  --raised: light-dark(#E4ECF7, #1E2D48);
-  --line: light-dark(#C8D6E8, #253550);
-  --text: light-dark(#0B1120, #E2E8F4);
-  --muted: light-dark(#3A5070, #8CA0BC);
-  --error: light-dark(#B91C1C, #F87171);
+  color-scheme: light;
+  --primary: #007A6A;
+  --on-primary: #FFFFFF;
+  --bg: #F1F5FB;
+  --surface: #FFFFFF;
+  --raised: #E4ECF7;
+  --line: #C8D6E8;
+  --text: #0B1120;
+  --muted: #3A5070;
+  --error: #B91C1C;
+}
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --primary: #00BFA5;
+  --on-primary: #06251F;
+  --bg: #0B1120;
+  --surface: #131D30;
+  --raised: #1E2D48;
+  --line: #253550;
+  --text: #E2E8F4;
+  --muted: #8CA0BC;
+  --error: #F87171;
 }
 
 * { box-sizing: border-box; margin: 0; }
