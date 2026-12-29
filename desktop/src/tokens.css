@@ -59,15 +59,15 @@
   --font-sans: 'IBM Plex Sans Arabic', 'Inter', 'Segoe UI', Tahoma, system-ui, -apple-system, sans-serif;
   --font-mono: 'IBM Plex Mono', 'DM Mono', ui-monospace, 'JetBrains Mono', monospace;
 
-  --type-display: 500 28px/1.2 var(--font-mono);
+  --type-display: 700 28px/1.35 var(--font-sans);
   --type-h1:      700 22px/1.30 var(--font-sans);
   --type-h2:      600 18px/1.35 var(--font-sans);
   --type-h3:      600 15px/1.40 var(--font-sans);
   --type-body-lg: 400 16px/1.60 var(--font-sans);
   --type-body:    400 14px/1.55 var(--font-sans);
   --type-body-sm: 400 13px/1.50 var(--font-sans);
-  --type-label:   500 11px/1.40 var(--font-mono);
-  --type-caption: 400 11px/1.35 var(--font-mono);
+  --type-label:   500 12px/1.40 var(--font-sans);
+  --type-caption: 400 11px/1.35 var(--font-sans);
   --type-btn-lg:  600 15px/1.25 var(--font-sans);
   --type-btn:     600 13px/1.25 var(--font-sans);
   --type-btn-sm:  500 12px/1.25 var(--font-sans);

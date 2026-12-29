@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Globe, Upload, FolderOpen, X, Send, Wifi, Clipboard } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
@@ -45,6 +45,7 @@ interface SelectedFile {
 export function Dashboard({ devices, transfers, systemInfo, onRefresh, onControlTransfer, onInternet, loading }: Props) {
   const { toast } = useToast();
   const [dropState, setDropState] = useState<DropState>('empty');
+  const dropZone = useRef<HTMLDivElement>(null);
   const [selectedFiles, setSelectedFiles] = useState<SelectedFile[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [qrContent, setQrContent] = useState('');
@@ -191,6 +192,11 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh, onControl
     });
     return () => { void unlisten.then(fn => fn()); };
   }, [addPaths]);
+
+  // The picker is at the top; what to do next is further down.
+  useEffect(() => {
+    if (dropState === 'filled') dropZone.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [dropState]);
 
   const removeFile = (idx: number) => {
     const next = selectedFiles.filter((_, i) => i !== idx);
@@ -370,6 +376,7 @@ export function Dashboard({ devices, transfers, systemInfo, onRefresh, onControl
           {/* Drag-and-drop is wired via getCurrentWebview().onDragDropEvent above —
               the web drag events can't see real paths under Tauri. */}
           <div
+            ref={dropZone}
             className={`drop-zone drop-zone--${dropState}`}
             role="button"
             tabIndex={0}

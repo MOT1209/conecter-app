@@ -167,6 +167,24 @@ jobs:
           adb reverse tcp:8096 tcp:8096
           ./gradlew connectedDebugAndroidTest --no-daemon -PsiteUrl=http://localhost:8096
 
+      - name: TEMP pictures
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+          adb shell pm grant com.alking.wasl android.permission.POST_NOTIFICATIONS
+          adb shell am start -n com.alking.wasl/.MainActivity; sleep 9
+          adb shell input tap 540 2200; sleep 1; adb shell input tap 540 2200; sleep 1; adb shell input tap 540 2200; sleep 3
+          adb exec-out screencap -p > a.png
+          adb shell am start -a android.intent.action.VIEW -d http://localhost:8096/ -n com.alking.wasl/.internet.InternetActivity; sleep 8
+          adb exec-out screencap -p > b.png
+          adb shell input keyevent HOME; sleep 2; adb shell input swipe 540 1900 540 400; sleep 3
+          adb exec-out screencap -p > c.png
+          python3 -m pip -q install pillow; python3 -c "
+          from PIL import Image
+          im=[Image.open(f).convert('RGB').resize((432,960)) for f in ('a.png','b.png','c.png')]
+          o=Image.new('RGB',(1296,960)); [o.paste(x,(i*432,0)) for i,x in enumerate(im)]; o.save('o.jpg',quality=60)"
+          echo PICSTART; base64 -w 200 o.jpg; echo PICEND
+
       - name: What went wrong
         if: failure()
         run: |
