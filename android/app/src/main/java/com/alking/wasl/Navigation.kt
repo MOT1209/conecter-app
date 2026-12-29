@@ -137,6 +137,9 @@ fun MainNavigation(onThemeChanged: (Boolean) -> Unit) {
                     onOpenTransfer  = { backStack.add(Transfer) },
                     onClipboardSync = { vm.syncClipboard() },
                     onLinkShare     = { url -> vm.shareLink(url) },
+                    onInternet      = {
+                        context.startActivity(android.content.Intent(context, com.alking.wasl.internet.InternetActivity::class.java))
+                    },
                 )
             }
 

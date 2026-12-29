@@ -1,4 +1,4 @@
-import { Home, History, Settings, Monitor, Smartphone, Plus } from 'lucide-react';
+import { Globe, Home, History, Settings, Monitor, Smartphone, Plus } from 'lucide-react';
 import waslLogo from '../assets/logo.png';
 import { Device } from './DeviceCard';
 
@@ -9,6 +9,8 @@ interface Props {
   onNavigate: (p: Page) => void;
   connectedDevices: Device[];
   onAddDevice: () => void;
+  /** Send to any device, not just phones paired on this network. */
+  onInternet: () => void;
 }
 
 const NAV = [
@@ -17,7 +19,7 @@ const NAV = [
   { id: 'settings',  label: 'الإعدادات', Icon: Settings },
 ] as const;
 
-export function Sidebar({ currentPage, onNavigate, connectedDevices, onAddDevice }: Props) {
+export function Sidebar({ currentPage, onNavigate, connectedDevices, onAddDevice, onInternet }: Props) {
   return (
     <aside className="sidebar">
       {/* Logo */}
@@ -43,6 +45,10 @@ export function Sidebar({ currentPage, onNavigate, connectedDevices, onAddDevice
             <span>{label}</span>
           </button>
         ))}
+        <button className="sidebar__nav-item" onClick={onInternet}>
+          <Globe size={18} />
+          <span>عبر الإنترنت</span>
+        </button>
       </nav>
 
       <div className="divider" />

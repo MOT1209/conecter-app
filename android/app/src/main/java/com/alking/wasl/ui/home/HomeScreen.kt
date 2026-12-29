@@ -243,6 +243,8 @@ fun HomeScreen(
     onOpenTransfer: () -> Unit = {},
     onClipboardSync: () -> Unit = {},
     onLinkShare: (String) -> Unit = {},
+    /** Reach any device, not just a paired computer on this network. */
+    onInternet: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -310,6 +312,19 @@ fun HomeScreen(
                         Spacer(Modifier.width(8.dp))
                         Text("استقبال", style = MaterialTheme.typography.labelLarge)
                     }
+                }
+            }
+
+            /* Any device, anywhere */
+            item {
+                FilledTonalButton(
+                    onClick = onInternet,
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.Public, null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("إرسال إلى أي جهاز عبر الإنترنت", style = MaterialTheme.typography.labelLarge)
                 }
             }
 

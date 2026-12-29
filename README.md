@@ -21,7 +21,8 @@ No cloud, no account, no internet.
 ---
 
 > **Any device, any distance:** [`web/`](web/README.md) is a browser version that links two devices
-> (phone to phone, iPhone, Mac, Linux…) over the internet with a link or QR code.
+> (phone to phone, iPhone, Mac, Linux…) over the internet with a link or QR code. The Android and
+> Windows apps open it from their "over the internet" button.
 
 ## Features
 

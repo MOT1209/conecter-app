@@ -19,7 +19,9 @@ import androidx.core.app.NotificationCompat
  * Started / stopped by [com.alking.wasl.ui.main.MainScreenViewModel] as
  * transfers become active or idle.
  */
-class TransferForegroundService : Service() {
+open class TransferForegroundService : Service() {
+    protected open val notificationId = 4231
+
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -39,15 +41,14 @@ class TransferForegroundService : Service() {
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            startForeground(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
-            startForeground(NOTIFICATION_ID, notification)
+            startForeground(notificationId, notification)
         }
     }
 
     companion object {
         private const val CHANNEL_ID = "wasl_transfer"
-        private const val NOTIFICATION_ID = 4231
         const val EXTRA_TEXT = "text"
 
         fun ensureChannel(context: Context) {
@@ -62,9 +63,12 @@ class TransferForegroundService : Service() {
             }
         }
 
-        fun start(context: Context, text: String) {
+        fun start(
+            context: Context, text: String,
+            service: Class<out TransferForegroundService> = TransferForegroundService::class.java,
+        ) {
             ensureChannel(context)
-            val intent = Intent(context, TransferForegroundService::class.java)
+            val intent = Intent(context, service)
                 .putExtra(EXTRA_TEXT, text)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -73,8 +77,16 @@ class TransferForegroundService : Service() {
             }
         }
 
-        fun stop(context: Context) {
-            context.stopService(Intent(context, TransferForegroundService::class.java))
+        fun stop(
+            context: Context,
+            service: Class<out TransferForegroundService> = TransferForegroundService::class.java,
+        ) {
+            context.stopService(Intent(context, service))
         }
     }
+}
+
+/** The same for transfers over the internet, so that neither kind stops the other's. */
+class InternetForegroundService : TransferForegroundService() {
+    override val notificationId = 4232
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Camera, Folder, Mic, Square } from 'lucide-react';
 import { tr } from './lib/i18n.ts';
+import { inApp } from './lib/native.ts';
 import { zip } from './lib/zip.ts';
 
 type Send = (files: File[]) => void;
@@ -11,7 +12,7 @@ export function Sources({ onFiles }: { onFiles: Send }) {
     <div className="sources">
       {matchMedia('(pointer: coarse)').matches && <CameraButton onFiles={onFiles} />}
       {'MediaRecorder' in window && <Recorder onFiles={onFiles} />}
-      {'webkitdirectory' in HTMLInputElement.prototype && <FolderButton onFiles={onFiles} />}
+      {!inApp && 'webkitdirectory' in HTMLInputElement.prototype && <FolderButton onFiles={onFiles} />}
     </div>
   );
 }
