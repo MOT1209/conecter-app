@@ -3,6 +3,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { handleCode } from './codes.ts';
 import { handleLobby } from './lobby.ts';
 import { handlePresence } from './presence.ts';
+import { handleRelay } from './relay.ts';
 
 /**
  * Introduces two browsers to each other. It only ever sees a room id and opaque
@@ -11,6 +12,7 @@ import { handlePresence } from './presence.ts';
  */
 
 const MAX_MESSAGE_BYTES = 64 * 1024;
+const MAX_RELAY_BYTES = 256 * 1024;
 const MAX_ROOMS = 10_000;
 /** Messages one socket may send per 10 s; a handshake needs a few dozen. */
 const RATE_LIMIT = 200;
@@ -18,7 +20,7 @@ const RATE_LIMIT = 200;
 interface Member { clientId: string; socket: WebSocket }
 
 export function attachSignaling(server: Server, { pingMs = 15_000 } = {}) {
-  const wss = new WebSocketServer({ server, maxPayload: MAX_MESSAGE_BYTES });
+  const wss = new WebSocketServer({ server, maxPayload: MAX_RELAY_BYTES });
   const rooms = new Map<string, Member[]>();
   const alive = new WeakSet<WebSocket>();
 
@@ -31,6 +33,12 @@ export function attachSignaling(server: Server, { pingMs = 15_000 } = {}) {
     alive.add(socket);
     socket.on('pong', () => alive.add(socket));
     socket.on('error', () => socket.terminate());
+    if (pathname === '/relay' && /^[0-9a-f]{32}$/.test(params.get('room') ?? '') && /^[\w-]{8,64}$/.test(params.get('pair') ?? '')) {
+      handleRelay(socket, params.get('room')!, params.get('pair')!);
+      return;
+    }
+    // Everything else is small. Before the other listeners, so they never see it.
+    socket.on('message', (raw: Buffer) => { if (raw.length > MAX_MESSAGE_BYTES) socket.terminate(); });
     if (pathname === '/code') { handleCode(socket, request, params); return; }
     if (pathname === '/presence' && /^[\w-]{8,64}$/.test(params.get('client') ?? '')) {
       handlePresence(socket, params.get('client')!);

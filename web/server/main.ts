@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { downloadUrl, latestVersion } from './downloads.ts';
 import { attachSignaling } from './signaling.ts';
 
 const PORT = Number(process.env.PORT ?? 8080);
@@ -16,7 +17,7 @@ const iceServers = process.env.ICE_SERVERS
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.woff': 'font/woff',
-  '.webmanifest': 'application/manifest+json',
+  '.json': 'application/json', '.webmanifest': 'application/manifest+json',
 };
 const HEADERS = {
   'Content-Security-Policy':
@@ -31,6 +32,18 @@ const server = createServer(async (request, response) => {
   if (path === '/config.json') {
     response.writeHead(200, { ...HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     response.end(JSON.stringify({ iceServers }));
+    return;
+  }
+  // The Windows app asks too, to say when there is a newer version.
+  if (path === '/downloads.json') {
+    response.writeHead(200, { ...HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
+    response.end(JSON.stringify({ version: await latestVersion() }));
+    return;
+  }
+  const download = path.startsWith('/download/') && await downloadUrl(path.slice('/download/'.length));
+  if (download) {
+    response.writeHead(302, { ...HEADERS, Location: download, 'Cache-Control': 'no-store' });
+    response.end();
     return;
   }
   // Normally the service worker takes this; without it, at least open the app.

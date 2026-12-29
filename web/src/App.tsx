@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Check, Copy, Pencil, Plus, Send, Share2, Smartphone, Trash2, Users } from 'lucide-react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { ArrowDownToLine, ArrowUpFromLine, Bell, Check, Copy, Download, Moon, Pencil, Plus, Send, Share2, Smartphone, Sun, Trash2, Users } from 'lucide-react';
 import QRCode from 'qrcode';
 import { isSecret, newSecret } from './lib/room.ts';
 import { offerCode, parseCode, redeemCode, type JoinError, type Request } from './lib/code.ts';
@@ -8,10 +8,15 @@ import { shrink } from './lib/shrink.ts';
 import { Sources } from './Sources.tsx';
 import { isFinished, type Transfer } from './lib/transfers.ts';
 import { cannotDownload } from './lib/save.ts';
-import { inApp, setBusyInApp, shareInApp } from './lib/native.ts';
+import { embedded, inApp, setBusyInApp, shareInApp, takeSharedInApp } from './lib/native.ts';
+import { askToNotify, canAsk } from './lib/notify.ts';
+import { applyTheme, currentTheme } from './lib/theme.ts';
 import { GROUP_LANES, isGroup, newGroup } from './lib/group.ts';
 import { PAIR_LANES } from './lib/session.ts';
 import { GroupHost } from './GroupHost.tsx';
+import { History } from './History.tsx';
+import { Landing } from './Landing.tsx';
+import { Pictures } from './Pictures.tsx';
 import { Row, SaveButton, Size, TextRow, useCopied } from './Rows.tsx';
 import { useGroup, useMembership } from './useGroup.ts';
 import { useInstall } from './lib/install.ts';
@@ -24,6 +29,7 @@ import { bytesIn, type Kept } from './lib/storage.ts';
 import type { Presence } from '../server/presence.ts';
 import { useSession, useWakeLock } from './useSession.ts';
 import { usePresence } from './usePresence.ts';
+import { useArrival, useProgress } from './useNews.ts';
 
 type Item = File | string;
 
@@ -42,13 +48,22 @@ export function App() {
   const joined = isGroup(secret) && !hosted ? secret : null;
   const membership = useMembership(joined);
   const hosting = useGroup(hosted);
-  const session = useSession(isGroup(secret) ? membership.secret : secret, joined ? GROUP_LANES : PAIR_LANES, device => changeDevices(withDevice(loadDevices(), device)));
+  const session = useSession(isGroup(secret) ? membership.secret : secret, joined ? GROUP_LANES : PAIR_LANES,
+    !joined && !devices.some(d => d.secret === secret), device => changeDevices(withDevice(loadDevices(), device)));
   const { state, transfers, add } = session;
   const connected = state === 'connected';
   const busy = transfers.some(t => t.status === 'active' || t.status === 'queued') || !!hosting.group.current?.busy();
   useWakeLock(connected || hosted !== null);
 
   const saved = devices.find(d => d.secret === secret);
+  const incoming = hosted ? hosting.members.flatMap(m => m.incoming.map(t => ({ ...t, key: `${m.id} ${t.key}` }))) : transfers;
+  const sent = hosting.items.filter(i => !i.cancelled && i.text === undefined && i.count > 0);
+  const progress = useProgress(hosted ? [...incoming, ...sent.map(i => ({
+    key: `item ${i.index}`, bytes: i.bytes, size: i.size * i.count,
+    status: i.done === i.count ? 'done' as const : i.bytes > 0 ? 'active' as const : 'offered' as const,
+  }))] : transfers);
+  const arrived = useArrival(incoming);
+
   /** We tapped a saved device and it has not answered yet. */
   const [calling, setCalling] = useState(false);
   useEffect(() => { if (connected) setCalling(false); }, [connected]);
@@ -84,7 +99,11 @@ export function App() {
   }, [presence, devices, secret]);
 
   useEffect(() => {
-    const onHash = () => { setSecret(secretFromUrl()); setInvited(true); };
+    const onHash = () => {
+      if (location.hash === '#apps') return; // a place on the first page
+      setSecret(secretFromUrl());
+      setInvited(true);
+    };
     addEventListener('hashchange', onHash);
     return () => removeEventListener('hashchange', onHash);
   }, []);
@@ -117,9 +136,12 @@ export function App() {
     history.replaceState(null, '', `#${created}`);
     setSecret(created);
   };
+  const latest = useRef(start);
+  latest.current = start;
   // Opened from another app's share menu.
   useEffect(() => {
     takeShared().then(items => { if (items.length) return start(items); }).catch(console.error);
+    takeSharedInApp(items => void latest.current(items));
   }, []);
   const leave = () => {
     if ((transfers.some(t => !isFinished(t)) || hosting.group.current?.busy()) && !confirm(tr('هناك ملفات لم يكتمل نقلها. هل تريد إنهاء الاتصال؟', 'Some items have not finished. End the connection?'))) return;
@@ -131,10 +153,15 @@ export function App() {
   };
 
   return (
-    <DropArea onFiles={start}>
+    <DropArea onFiles={start} home={!secret}>
       <header className="top">
-        <Wordmark state={!secret ? null : hosted ? (hosting.members.some(m => m.state === 'connected') ? 'connected' : 'waiting') : state} />
-        {secret && <button className="btn quiet" onClick={leave}>{tr('إنهاء الاتصال', 'End')}</button>}
+        <Wordmark progress={progress} arrived={arrived} state={!secret ? null : hosted ? (hosting.members.some(m => m.state === 'connected') ? 'connected' : 'waiting') : state} />
+        <nav className="controls">
+          {secret ? <button className="btn quiet" onClick={leave}>{tr('إنهاء الاتصال', 'End')}</button>
+            : !embedded && <a className="btn quiet" href="#apps"><Download /> {tr('التطبيقات', 'Get the apps')}</a>}
+          <ThemeButton />
+          {!secret && <button className="btn quiet" lang={lang === 'ar' ? 'en' : 'ar'} onClick={switchLang}>{tr('English', 'العربية')}</button>}
+        </nav>
       </header>
       <main>
         {cannotDownload && (
@@ -171,11 +198,24 @@ export function App() {
                     {saved ? tr('أبقِ هذه الصفحة مفتوحة حتى ينتهي النقل.', 'Keep this page open until the transfer finishes.')
                       : tr('الجهازان متصلان. أبقِ هذه الصفحة مفتوحة حتى ينتهي النقل.', 'Connected. Keep this page open until the transfer finishes.')}
                   </p>
+                  {session.relayed && (
+                    <p className="hint relayed">{tr('الشبكة تمنع الاتصال المباشر، فتمر ملفاتك مشفّرة عبر خادمنا، حتى 1 جيجابايت.',
+                      'The network blocks a direct connection, so your files pass encrypted through our server, up to 1 GB.')}</p>
+                  )}
+                  {!saved && session.check && (
+                    <p className="check">
+                      <Pictures code={session.check} />
+                      <span>{tr('تأكد أن الصور نفسها تظهر على الجهاز الآخر. إن اختلفت فأنهِ الاتصال.',
+                        'Check that the other device shows the same pictures. If not, end the connection.')}</span>
+                    </p>
+                  )}
+                  <NotifyOffer />
                   {!saved && !joined && <SaveDevice state={session.pairState} ask={session.askToSave} answer={session.answerSave} />}
                 </>
               )
               : joined && (membership.full || !['failed', 'full', 'offline', 'linking'].includes(state)) ? <WaitForHost full={membership.full} />
-              : <Connect secret={secret} state={state} invited={invited} retry={session.retry} saved={saved}>
+              : <Connect secret={secret} state={state} invited={invited} retry={session.retry} saved={saved} moved={session.moved !== null}
+                  once={session.once} onOnce={session.changeOnce}>
                   <button className="btn several" onClick={widen}><Users /> {tr('إرسال إلى أكثر من جهاز', 'Send to several devices')}</button>
                   {devices.length > 0 && (
                     <Devices devices={devices} presence={presence} onOpen={device => open(device, true)}
@@ -192,16 +232,39 @@ export function App() {
 
 /**
  * The name means "link", and Arabic writes it as one. While the two devices are
- * apart its connecting stroke is broken; when they meet, the stroke closes.
+ * apart its connecting stroke is broken; when they meet, the stroke closes. While
+ * files move it grows long and fills up with them.
  */
-function Wordmark({ state }: { state: LinkState | null }) {
+function Wordmark({ state, progress, arrived }: { state: LinkState | null; progress: number | null; arrived: boolean }) {
   const joined = state === null || state === 'connected';
   return (
-    <h1 dir="rtl" className={`wordmark ${joined ? 'joined' : 'apart'} ${state ? 'live' : ''}`} aria-label={tr('وصل', 'Wasl')}>
+    <h1 dir="rtl" className={`wordmark ${joined ? 'joined' : 'apart'} ${state ? 'live' : ''} ${progress !== null && joined ? 'moving' : ''} ${arrived ? 'arrived' : ''}`}
+      style={{ '--done': `${(progress ?? 1) * 100}%` } as CSSProperties} aria-label={tr('وصل', 'Wasl')}>
       <span aria-hidden="true">وصـ</span>
-      <span aria-hidden="true" className="stroke">{'ـ'.repeat(12)}</span>
+      <span aria-hidden="true" className="stroke">{'ـ'.repeat(200)}</span>
       <span aria-hidden="true">ـل</span>
     </h1>
+  );
+}
+
+function ThemeButton() {
+  const [theme, setTheme] = useState(currentTheme);
+  const next = theme === 'dark' ? 'light' : 'dark';
+  return (
+    <button className="btn icon" onClick={() => { applyTheme(next); setTheme(next); }}
+      aria-label={next === 'dark' ? tr('الوضع الداكن', 'Dark mode') : tr('الوضع الفاتح', 'Light mode')}>
+      {next === 'dark' ? <Moon /> : <Sun />}
+    </button>
+  );
+}
+
+function NotifyOffer() {
+  const [offer, setOffer] = useState(canAsk);
+  if (!offer) return null;
+  return (
+    <button className="btn notify" onClick={() => void askToNotify().then(() => setOffer(false))}>
+      <Bell /> {tr('نبّهني عند وصول ملف', 'Notify me when a file arrives')}
+    </button>
   );
 }
 
@@ -340,39 +403,56 @@ function Home({ onFiles, devices, presence, onOpen, onChange }: {
 }) {
   const { install, manual } = useInstall();
   return (
-    <section className="home">
-      <p className="lead">{tr('أرسل صورك وفيديوهاتك وأي ملف من جهازك إلى أي جهاز، مهما كانت المسافة.', 'Send photos, videos and any file from your device to any other, near or far.')}</p>
-      {devices.length > 0 && (
-        <Devices title={tr('أجهزتك', 'Your devices')} devices={devices} presence={presence} onOpen={onOpen} onChange={onChange} />
-      )}
-      <KeptFiles />
-      <div className="actions">
-        <PickFiles className="btn primary big" onFiles={onFiles}>{tr('اختيار ملفات للإرسال', 'Choose files to send')}</PickFiles>
-        <button className="btn big" onClick={() => onFiles([])}>{tr('استقبال ملفات', 'Receive files')}</button>
-      </div>
-      <Sources onFiles={onFiles} />
-      <Composer onSend={text => onFiles([text])} />
-      <JoinByCode />
-      <p className="note">
-        {tr('يفتح الطرف الآخر رابطًا من هاتفه أو كمبيوتره، بلا تثبيت ولا حساب.',
-          'The other person opens a link on their phone or computer. No install, no account.')}
-      </p>
-      <details>
-        <summary>{tr('كيف نحمي ملفاتك', 'How your files are protected')}</summary>
-        <ul>
-          <li>{tr('تنتقل الملفات مشفّرة بين الجهازين، ولا تُحفظ على خادمنا.', 'Files travel encrypted between the two devices and are not stored on our server.')}</li>
-          <li>{tr('لا يصل إليك أي ملف قبل أن توافق عليه. النصوص والروابط تصل مباشرة.', 'No file reaches you until you accept it. Texts and links arrive right away.')}</li>
-          <li>{tr('من يملك الرابط يستطيع الاتصال بك، فأرسله لمن تريد فقط. أما الرقم القصير فيعمل مرة واحدة ولا يتصل أحد به إلا بموافقتك.', 'Anyone with the link can connect to you, so share it only with the right person. The short code works once, and only if you allow it.')}</li>
-          <li>{tr('الأجهزة المحفوظة تتصل بك دون سؤال ما دامت الصفحة الأولى مفتوحة، فاحفظ أجهزة من تثق بهم فقط.', 'Saved devices connect without asking while your first page is open, so save only devices you trust.')}</li>
-          <li>{tr('يتصل جهازان فقط في كل مرة، وقد يرى كل منهما عنوان شبكة الآخر (IP).', 'Only two devices connect at a time, and each may see the other’s network address (IP).')}</li>
-        </ul>
-      </details>
-      {install && <button className="btn add" onClick={install}><Smartphone /> {tr('إضافة وصل إلى الشاشة الرئيسية', 'Add Wasl to the home screen')}</button>}
-      {manual && (
-        <p className="note">{tr('لفتح وصل كتطبيق: اضغط زر المشاركة في Safari، ثم «إضافة إلى الشاشة الرئيسية».', 'To open Wasl like an app: tap Share in Safari, then “Add to Home Screen”.')}</p>
-      )}
-      <button className="btn add" lang={lang === 'ar' ? 'en' : 'ar'} onClick={switchLang}>{tr('English', 'العربية')}</button>
-    </section>
+    <>
+      <section className="home">
+        <div className="intro">
+          <p className="lead">{tr('أرسل صورك وفيديوهاتك وأي ملف إلى أي جهاز، مهما كانت المسافة.', 'Send photos, videos and any file to any device, near or far.')}</p>
+          <p className="note">
+            {tr('يفتح الطرف الآخر رابطًا من هاتفه أو كمبيوتره، بلا تثبيت ولا حساب.',
+              'The other person opens a link on their phone or computer. No install, no account.')}
+          </p>
+          {devices.length > 0 && (
+            <Devices title={tr('أجهزتك', 'Your devices')} devices={devices} presence={presence} onOpen={onOpen} onChange={onChange} />
+          )}
+        </div>
+        <div className="tool">
+          <div className="two">
+            <PickFiles className="choice primary" onFiles={onFiles}>
+              <ArrowUpFromLine /> <strong>{tr('إرسال', 'Send')}</strong> <span>{tr('اختر الملفات', 'Choose files')}</span>
+            </PickFiles>
+            <button className="choice" onClick={() => onFiles([])}>
+              <ArrowDownToLine /> <strong>{tr('استقبال', 'Receive')}</strong> <span>{tr('اعرض رمزك', 'Show your code')}</span>
+            </button>
+          </div>
+          <JoinByCode />
+          <details className="fold more">
+            <summary>{tr('المزيد: نص، تسجيل صوتي، مجلد', 'More: text, voice, folder')}</summary>
+            <Composer onSend={text => onFiles([text])} />
+            <Sources onFiles={onFiles} />
+          </details>
+        </div>
+        <div className="extras">
+          <KeptFiles />
+          <History />
+          <details className="fold">
+            <summary>{tr('كيف نحمي ملفاتك', 'How your files are protected')}</summary>
+            <ul>
+              <li>{tr('تنتقل الملفات مشفّرة بين الجهازين، ولا تُحفظ على خادمنا.', 'Files travel encrypted between the two devices and are not stored on our server.')}</li>
+              <li>{tr('عند الاتصال تظهر أربع صور على الشاشتين. إن تطابقت فأنت متصل بالشخص الصحيح.', 'Once connected, both screens show four pictures. If they match, you are connected to the right person.')}</li>
+              <li>{tr('لا يصل إليك أي ملف قبل أن توافق عليه. النصوص والروابط تصل مباشرة.', 'No file reaches you until you accept it. Texts and links arrive right away.')}</li>
+              <li>{tr('من يملك الرابط يستطيع الاتصال بك، فأرسله لمن تريد فقط، أو اجعله يعمل مرة واحدة. الرقم القصير يعمل مرة واحدة ولا يتصل أحد به إلا بموافقتك.', 'Anyone with the link can connect to you, so share it only with the right person, or make it work once. The short code works once, and only if you allow it.')}</li>
+              <li>{tr('الأجهزة المحفوظة تتصل بك دون سؤال ما دامت الصفحة الأولى مفتوحة، فاحفظ أجهزة من تثق بهم فقط.', 'Saved devices connect without asking while your first page is open, so save only devices you trust.')}</li>
+              <li>{tr('قد يرى كل جهاز عنوان شبكة الآخر (IP).', 'Each device may see the other’s network address (IP).')}</li>
+            </ul>
+          </details>
+          {!embedded && install && <button className="btn add" onClick={install}><Smartphone /> {tr('إضافة وصل إلى الشاشة الرئيسية', 'Add Wasl to the home screen')}</button>}
+          {!embedded && manual && (
+            <p className="note">{tr('لفتح وصل كتطبيق: اضغط زر المشاركة في Safari، ثم «إضافة إلى الشاشة الرئيسية».', 'To open Wasl like an app: tap Share in Safari, then “Add to Home Screen”.')}</p>
+          )}
+        </div>
+      </section>
+      {!embedded && <Landing />}
+    </>
   );
 }
 
@@ -438,8 +518,9 @@ const PROBLEMS: Partial<Record<LinkState, [title: string, help: string]>> = {
   ],
 };
 
-function Connect({ secret, state, invited, retry, saved, children }: {
-  secret: string; state: LinkState; invited: boolean; retry: () => void; saved?: Device; children: ReactNode;
+function Connect({ secret, state, invited, retry, saved, moved, once, onOnce, children }: {
+  secret: string; state: LinkState; invited: boolean; retry: () => void; saved?: Device; moved: boolean;
+  once: boolean; onOnce: (once: boolean) => void; children: ReactNode;
 }) {
   const problem = PROBLEMS[state];
   if (problem) {
@@ -464,14 +545,29 @@ function Connect({ secret, state, invited, retry, saved, children }: {
       </section>
     );
   }
+  // The link worked once and is used up.
+  if (moved) {
+    return (
+      <section className="panel" role="status">
+        <h2>{tr('في انتظار الجهاز الآخر', 'Waiting for the other device')}</h2>
+        <p>{tr('أبقِ الصفحة مفتوحة على الجهازين ليعود الاتصال وحده. لجهاز جديد، أنهِ الاتصال وابدأ من جديد.', 'Keep the page open on both devices and they reconnect. For another device, end this and start again.')}</p>
+      </section>
+    );
+  }
   return (
     <>
     <section className="panel invite">
       <h2>{invited ? tr('في انتظار الجهاز الآخر', 'Waiting for the other device') : tr('افتح هذا الرابط على الجهاز الآخر', 'Open this link on the other device')}</h2>
       {invited
-        ? <p>{tr('أبقِ هذه الصفحة مفتوحة. إن أُغلقت الصفحة على الجهاز الآخر فاطلب فتحها من جديد.', 'Keep this page open. If it was closed on the other device, ask them to open it again.')}</p>
+        ? <p>{tr('أبقِ هذه الصفحة مفتوحة. إن أُغلقت الصفحة على الجهاز الآخر فاطلب فتحها من جديد. وإن كان الرابط لمرة واحدة فاطلب رابطًا جديدًا.', 'Keep this page open. If it was closed on the other device, ask them to open it again. If the link works only once, ask for a new one.')}</p>
         : <p>{tr('وجّه كاميرا الهاتف الآخر إلى الرمز، أو أرسل الرابط في أي محادثة.', 'Point the other phone’s camera at the code, or send the link in any chat.')}</p>}
       <Invite secret={secret} />
+      {!invited && (
+        <label className="option">
+          <input type="checkbox" checked={once} onChange={event => onOnce(event.target.checked)} />
+          {tr('اجعل الرابط يعمل مرة واحدة فقط', 'Make this link work only once')}
+        </label>
+      )}
     </section>
     {!invited && children}
     </>
@@ -618,10 +714,10 @@ function PickFiles({ onFiles, className, children }: {
   );
 }
 
-function DropArea({ onFiles, children }: { onFiles: (files: Item[]) => void; children: ReactNode }) {
+function DropArea({ onFiles, home, children }: { onFiles: (files: Item[]) => void; home: boolean; children: ReactNode }) {
   const [over, setOver] = useState(false);
   return (
-    <div className={`page ${over ? 'over' : ''}`} data-drop={tr('أفلت الملفات لإرسالها', 'Drop files to send them')}
+    <div className={`page ${home ? 'first' : ''} ${over ? 'over' : ''}`} data-drop={tr('أفلت الملفات لإرسالها', 'Drop files to send them')}
       onDragOver={event => { event.preventDefault(); setOver(true); }}
       onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setOver(false); }}
       onDrop={event => {

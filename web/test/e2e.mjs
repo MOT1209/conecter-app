@@ -150,7 +150,7 @@ assert z.read('رحلة/اقرأ.txt').decode() == 'مرحبا'`, await (await z
   await d.goto(BASE);
   await fits(d);
   await shot(d, '10-english');
-  await d.getByRole('button', { name: 'Receive files' }).click();
+  await d.getByRole('button', { name: 'Receive' }).click();
   const shown = d.locator('.code bdi').filter({ hasText: /^\d{4}$/ });
   let code = await shown.innerText();
   await shot(d, '11-code');

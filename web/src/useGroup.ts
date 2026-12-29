@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { addHistory, recorder } from './lib/history.ts';
 import { Group, joinGroup, type GroupView } from './lib/group.ts';
 
 const EMPTY: GroupView = { members: [], items: [] };
@@ -12,14 +13,25 @@ export function useGroup(secret: string | null) {
   useEffect(() => {
     if (!secret) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const record = recorder();
+    const sent = new Set<number>();
+    const show = () => {
+      const next = current.view();
+      for (const m of next.members) record(m.incoming);
+      const arrived = next.items.filter(i => i.done > 0 && i.text === undefined && !sent.has(i.index));
+      arrived.forEach(i => sent.add(i.index));
+      addHistory(arrived.map(i => ({ name: i.name, size: i.size, out: true })));
+      setView(next);
+    };
     const current = new Group(secret, () => {
-      timer ??= setTimeout(() => { timer = undefined; setView(current.view()); }, 150);
+      timer ??= setTimeout(() => { timer = undefined; show(); }, 150);
     });
     group.current = current;
     current.add(early.current.splice(0));
     setView(current.view());
     return () => {
       clearTimeout(timer);
+      show();
       current.close();
       group.current = null;
       setView(EMPTY);

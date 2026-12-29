@@ -17,10 +17,16 @@ const browser = await chromium.launch({ env: { ...process.env, LC_ALL: 'C.UTF-8'
 const files = new Map(); // id → what the app has been given
 const busy = [];
 const shared = [];
+const pending = []; // what another app shared to this one
 let full = false;
 function app(message) {
   const { id, op, ...rest } = JSON.parse(message);
   if (op === 'busy') { busy.push(rest.on); return null; }
+  if (op === 'notify') return null;
+  if (op === 'shared') {
+    const files = pending.splice(0);
+    return files.length ? JSON.stringify({ shared: { text: 'من تطبيق آخر', files } }) : null;
+  }
   if (op === 'share') { shared.push(rest.text); return null; }
   if (op === 'open') files.set(id, { ...rest, parts: [], state: 'open' });
   const file = files.get(id);
@@ -101,6 +107,16 @@ try {
   await a.waitForTimeout(100);
   assert.deepEqual(shared, [await a.getByLabel('رابط الاتصال').inputValue()]);
   console.log('ok - links are shared through the app');
+
+  // Shared from the gallery: the app serves the file, the page sends it.
+  await inside.route('**/app-shared/0', route => route.fulfill({ body: 'jpeg', contentType: 'image/jpeg' }));
+  pending.push({ url: '/app-shared/0', name: 'صورة.jpg', type: 'image/jpeg' });
+  await a.goto('about:blank');
+  await a.goto(BASE);
+  await a.locator('.row').filter({ hasText: 'صورة.jpg' }).waitFor();
+  await a.getByText('من تطبيق آخر').waitFor();
+  assert.equal(await a.locator('#apps').count(), 0, 'the app must not advertise itself');
+  console.log('ok - what other apps share is sent');
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

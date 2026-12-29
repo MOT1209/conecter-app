@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { File as FileIcon, MessageSquareText, Plus, X } from 'lucide-react';
 import { tr } from './lib/i18n.ts';
 import { MAX_MEMBERS, type Group, type GroupView, type ItemView, type MemberView } from './lib/group.ts';
+import { Pictures } from './Pictures.tsx';
 import { Row, Size, TextRow } from './Rows.tsx';
 
 /** The screen of the device sending to several others. */
@@ -62,6 +63,7 @@ function MemberRow({ m, retry, remove }: { m: MemberView; retry: () => void; rem
       <div className="about">
         <bdi className="name">{m.name}</bdi>
         <span className={`meta presence ${connected ? 'here' : ''}`}>{describe(m)}</span>
+        {connected && m.check && !m.secret && <Pictures code={m.check} />}
         {moving && (
           <>
             <progress max={m.size} value={m.bytes} aria-label={`${tr('تقدم', 'Progress of')} ${m.name}`} />

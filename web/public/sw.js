@@ -21,3 +21,14 @@ self.addEventListener('fetch', event => {
     return Response.redirect('/?shared', 303);
   })());
 });
+
+// Tapping a notification returns to the page that sent it.
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const pages = await self.clients.matchAll({ type: 'window' });
+    const page = pages.find(p => p.url === event.notification.data) ?? pages[0];
+    if (page) await page.focus();
+    else await self.clients.openWindow('/');
+  })());
+});

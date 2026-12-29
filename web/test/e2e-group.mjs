@@ -119,13 +119,13 @@ try {
   await b.waitForTimeout(1500);
   assert.equal(await host.locator('[data-member]').count(), 1, 'a removed device came back');
   await host.getByRole('button', { name: 'إنهاء الاتصال' }).click();
-  await host.getByRole('button', { name: 'اختيار ملفات للإرسال' }).waitFor();
+  await host.getByRole('button', { name: 'إرسال اختر الملفات' }).waitFor();
   await c.getByText('في انتظار المرسل').waitFor();
   console.log('ok - removing a device, and ending');
 
   const en = await phone('Pixel 7', 'en-US');
   await en.goto(BASE);
-  await en.getByRole('button', { name: 'Receive files' }).click();
+  await en.getByRole('button', { name: 'Receive' }).click();
   await en.getByRole('button', { name: 'Send to several devices' }).click();
   await en.getByText('Share this link with everyone').waitFor();
   assert.ok(!/[\u0600-\u06ff]/.test(await en.locator('main').innerText()), 'untranslated text');
