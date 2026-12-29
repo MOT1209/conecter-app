@@ -1,9 +1,32 @@
 import { check } from '@tauri-apps/plugin-updater';
+import { getVersion } from '@tauri-apps/api/app';
 import { relaunch } from '@tauri-apps/plugin-process';
 
 export interface UpdateInfo {
   version: string;
   notes?: string;
+  /** Where to download it, when it is not signed for updating by itself. */
+  page?: string;
+}
+
+const SITE = 'https://conecter-app.onrender.com';
+
+/** Whether version `a` is after `b`; both are numbers with dots. */
+export function isNewer(a: string, b: string): boolean {
+  const [x, y] = [a, b].map(v => v.split('.').map(Number));
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+}
+
+/** Releases without a signed package still have a page to download from. */
+async function newerOnSite(): Promise<UpdateInfo | null> {
+  try {
+    const { version } = await (await fetch(`${SITE}/downloads.json`)).json() as { version: string | null };
+    return version && isNewer(version, await getVersion()) ? { version, page: `${SITE}/download/windows` } : null;
+  } catch (e) {
+    console.warn('[updater] site check failed:', e);
+    return null;
+  }
 }
 
 /**
@@ -14,11 +37,11 @@ export interface UpdateInfo {
 export async function checkForUpdate(): Promise<UpdateInfo | null> {
   try {
     const update = await check();
-    if (!update) return null;
+    if (!update) return newerOnSite();
     return { version: update.version, notes: update.body };
   } catch (e) {
     console.warn('[updater] check failed:', e);
-    return null;
+    return newerOnSite();
   }
 }
 

@@ -1,3 +1,4 @@
+import java.net.URI
 import java.util.Properties
 
 plugins {
@@ -31,6 +32,7 @@ android {
         // Wasl's web version, shown for sending over the internet.
         val siteUrl = (project.findProperty("siteUrl") as String?) ?: "https://conecter-app.onrender.com"
         buildConfigField("String", "SITE_URL", "\"$siteUrl\"")
+        manifestPlaceholders["siteHost"] = URI(siteUrl).host
     }
 
     signingConfigs {

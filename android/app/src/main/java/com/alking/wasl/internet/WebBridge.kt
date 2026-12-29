@@ -15,7 +15,8 @@ import java.util.concurrent.Executors
 /**
  * What the page can ask of the app, as `window.waslApp` (web/src/lib/native.ts).
  * Only the site itself gets that object, and it can only do what is listed here:
- * save a file it was given into Downloads, share a text, say it is busy.
+ * save a file it was given into Downloads, share a text, say it is busy, notify,
+ * and ask what other apps shared.
  */
 class WebBridge(
     private val context: Context,
@@ -23,11 +24,15 @@ class WebBridge(
     site: Uri,
     private val share: (String) -> Unit,
     private val busy: (Boolean) -> Unit,
+    private val notify: (String) -> Unit,
+    private val shared: SharedItems,
 ) {
     private val main = Handler(Looper.getMainLooper())
     /** One thread, so the pieces of a file are written in order. */
     private val worker = Executors.newSingleThreadExecutor()
     private val open = HashMap<String, SavedFile>()
+    /** Set once the page is ready for what other apps share. */
+    private var page: JavaScriptReplyProxy? = null
 
     init {
         // Without it, in a very old WebView, the page offers no saving through the app.
@@ -45,6 +50,8 @@ class WebBridge(
             val message = JSONObject(data)
             when (message.getString("op")) {
                 "share" -> main.post { share(message.getString("text")) }
+                "notify" -> main.post { notify(message.getString("text")) }
+                "shared" -> main.post { page = reply; deliverShared() }
                 "busy" -> main.post { busy(message.getBoolean("on")) }
                 else -> {
                     val id = message.getString("id")
@@ -72,7 +79,17 @@ class WebBridge(
         }
     }
 
+    /** On the main thread. Until the page asks, it waits. */
+    fun deliverShared() {
+        val page = page ?: return
+        shared.message()?.let(page::postMessage)
+    }
+
+    /** The page is being replaced; the next one asks again. */
+    fun forgetPage() { page = null }
+
     fun close() {
+        page = null
         worker.execute { open.values.forEach { it.discard() }; open.clear() }
         worker.shutdown()
     }

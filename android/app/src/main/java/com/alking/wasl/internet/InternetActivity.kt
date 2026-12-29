@@ -3,6 +3,9 @@ package com.alking.wasl.internet
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -23,6 +26,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -32,18 +36,23 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.activity.result.contract.ActivityResultContracts.TakePicture
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.alking.wasl.BuildConfig
 import com.alking.wasl.InternetForegroundService
+import com.alking.wasl.R
 import com.alking.wasl.TransferForegroundService
+import com.alking.wasl.data.SettingsRepository
 import java.io.File
 
 /**
@@ -51,6 +60,8 @@ import java.io.File
  * to every device the site does and never falls behind its protocol. This adds
  * what a page cannot do in a WebView: picking and saving files, the microphone,
  * and staying alive in the background while something is moving.
+ *
+ * It also opens the site's links, and takes what other apps share.
  */
 class InternetActivity : ComponentActivity() {
     private val site: Uri = Uri.parse(BuildConfig.SITE_URL)
@@ -60,6 +71,9 @@ class InternetActivity : ComponentActivity() {
     private var web: WebView? = null
     private var bridge: WebBridge? = null
     private var busy = false
+    /** The link being opened, to try it again if that fails. */
+    private var wanted: String? = null
+    private val shared by lazy { SharedItems(this) }
     private val main = Handler(Looper.getMainLooper())
     private val stopService = Runnable {
         TransferForegroundService.stop(applicationContext, InternetForegroundService::class.java)
@@ -85,10 +99,12 @@ class InternetActivity : ComponentActivity() {
         microphone = null
     }
     private val askStorage = registerForActivityResult(RequestPermission()) { /* saving reports a refusal */ }
+    private val askNotifications = registerForActivityResult(RequestPermission()) { /* it works without */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        val bars = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { SettingsRepository(this).darkTheme.value }
+        enableEdgeToEdge(bars, bars)
         // A phone that sleeps drops the connection, and WebView has no wake lock.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
@@ -108,7 +124,37 @@ class InternetActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !has(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
             askStorage.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
-        openSite()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !has(Manifest.permission.POST_NOTIFICATIONS)) {
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        // Recreated later, the intent is an old one that was dealt with already.
+        if (savedInstanceState == null) shared.take(intent)
+        openSite(if (savedInstanceState == null) connection(intent) else null)
+    }
+
+    /** Already open, and a link or something shared arrives. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (shared.take(intent)) { bridge?.deliverShared(); return }
+        val connection = connection(intent) ?: return
+        val open = {
+            // Only the part after # changes, so the page stays and follows it.
+            val page = web.takeIf { problem.visibility != View.VISIBLE }
+            if (page == null) openSite(connection) else page.evaluateJavascript("location.hash = '$connection'", null)
+        }
+        if (!busy) { open(); return }
+        AlertDialog.Builder(this)
+            .setMessage("هناك نقل جارٍ. هل تريد إيقافه وفتح الرابط الجديد؟")
+            .setPositiveButton("إيقاف وفتح الرابط") { _, _ -> open() }
+            .setNegativeButton("متابعة النقل", null)
+            .show()
+    }
+
+    /** What follows # in one of the site's links; null for anything else. */
+    private fun connection(intent: Intent): String? {
+        val url = intent.data ?: return null
+        if (intent.action != Intent.ACTION_VIEW || !isSite(url)) return null
+        return url.fragment?.takeIf { Regex("(g\\.)?[A-Za-z0-9_-]{22}").matches(it) }
     }
 
     override fun onDestroy() {
@@ -119,8 +165,9 @@ class InternetActivity : ComponentActivity() {
     // ── The page ─────────────────────────────────────────────────────────────
 
     @SuppressLint("SetJavaScriptEnabled") // our own site only; see shouldOverrideUrlLoading
-    private fun openSite() {
+    private fun openSite(connection: String?) {
         closeSite()
+        wanted = connection
         problem.visibility = View.GONE
         loading.visibility = View.VISIBLE
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
@@ -132,10 +179,14 @@ class InternetActivity : ComponentActivity() {
         }
         view.webViewClient = Client()
         view.webChromeClient = Chrome()
-        bridge = WebBridge(this, view, site, ::share, ::setBusy)
+        bridge = WebBridge(this, view, site, ::share, ::setBusy, ::notify, shared)
         root.addView(view, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         web = view
-        view.loadUrl(site.toString())
+        // The site starts in the app's theme.
+        val theme = if (SettingsRepository(this).darkTheme.value) "dark" else "light"
+        view.setBackgroundColor(Color.parseColor(if (theme == "dark") "#0B1120" else "#F1F5FB"))
+        root.setBackgroundColor(Color.parseColor(if (theme == "dark") "#0B1120" else "#F1F5FB"))
+        view.loadUrl(site.buildUpon().path("/").appendQueryParameter("theme", theme).fragment(connection).build().toString())
     }
 
     private fun closeSite() {
@@ -159,8 +210,16 @@ class InternetActivity : ComponentActivity() {
             return true
         }
 
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+            if (isSite(request.url)) shared.open(request.url.path.orEmpty()) else null
+
+        override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+            bridge?.forgetPage()
+        }
+
         override fun onPageFinished(view: WebView, url: String) {
             loading.visibility = View.GONE
+            if (problem.visibility != View.VISIBLE) wanted = null
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -251,6 +310,26 @@ class InternetActivity : ComponentActivity() {
         }
     }
 
+    @SuppressLint("MissingPermission") // checked just before
+    private fun notify(text: String) {
+        val manager = NotificationManagerCompat.from(this)
+        if (!manager.areNotificationsEnabled()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(CHANNEL, "الملفات الواردة", NotificationManager.IMPORTANCE_HIGH))
+        }
+        val back = PendingIntent.getActivity(this, 0, Intent(this, InternetActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        manager.notify(NOTIFICATION, NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(Color.parseColor("#009E89"))
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(text)
+            .setContentIntent(back)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build())
+    }
+
     // ── Around it ────────────────────────────────────────────────────────────
 
     private fun leave() {
@@ -277,7 +356,7 @@ class InternetActivity : ComponentActivity() {
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         addView(Button(context).apply {
             text = "إعادة المحاولة"
-            setOnClickListener { openSite() }
+            setOnClickListener { openSite(wanted) }
         }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = space })
     }
 
@@ -290,5 +369,10 @@ class InternetActivity : ComponentActivity() {
         } catch (_: ActivityNotFoundException) {
             Toast.makeText(this, "لا يوجد تطبيق يفتح هذا", Toast.LENGTH_LONG).show()
         }
+    }
+
+    private companion object {
+        const val CHANNEL = "wasl_received"
+        const val NOTIFICATION = 4233
     }
 }

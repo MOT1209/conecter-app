@@ -14,6 +14,7 @@ import androidx.navigation3.ui.NavDisplay
 import com.alking.wasl.ui.discovery.DeviceDiscoveryScreen
 import com.alking.wasl.ui.history.HistoryScreen
 import com.alking.wasl.ui.home.HomeScreen
+import com.alking.wasl.ui.home.NearbyScreen
 import com.alking.wasl.ui.main.MainScreenViewModel
 import com.alking.wasl.ui.onboarding.OnboardingScreen
 import com.alking.wasl.ui.pairing.ManualCodeScreen
@@ -121,6 +122,20 @@ fun MainNavigation(onThemeChanged: (Boolean) -> Unit) {
 
             entry<Main> {
                 HomeScreen(
+                    nearby     = if (isConnected) "متصل بالكمبيوتر" else null,
+                    transfer   = currentTransfer,
+                    onInternet = {
+                        context.startActivity(android.content.Intent(context, com.alking.wasl.internet.InternetActivity::class.java))
+                    },
+                    onNearby       = { backStack.add(Nearby) },
+                    onOpenTransfer = { backStack.add(Transfer) },
+                    onHistory      = { backStack.add(History) },
+                    onSettings     = { backStack.add(AppSettings) },
+                )
+            }
+
+            entry<Nearby> {
+                NearbyScreen(
                     isConnected     = isConnected,
                     discoveredDevices = devices,
                     currentTransfer = currentTransfer,
@@ -132,14 +147,11 @@ fun MainNavigation(onThemeChanged: (Boolean) -> Unit) {
                     onSendFile      = { uri -> vm.sendPickedFile(uri) },
                     onNeedDevice    = { backStack.add(Discovery) },
                     onAddDevice     = { backStack.add(Discovery) },
-                    onSettings      = { backStack.add(AppSettings) },
+                    onBack          = { backStack.removeLastOrNull() },
                     onHistory       = { backStack.add(History) },
                     onOpenTransfer  = { backStack.add(Transfer) },
                     onClipboardSync = { vm.syncClipboard() },
                     onLinkShare     = { url -> vm.shareLink(url) },
-                    onInternet      = {
-                        context.startActivity(android.content.Intent(context, com.alking.wasl.internet.InternetActivity::class.java))
-                    },
                 )
             }
 

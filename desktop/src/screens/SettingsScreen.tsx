@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Monitor, Shield, FolderOpen, Globe, Moon, Sun, Info, Clipboard, Download } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { getVersion } from '@tauri-apps/api/app';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { checkForUpdate, installUpdate, UpdateInfo } from '../lib/updater';
 
 interface Props { theme: 'light' | 'dark'; onThemeChange: (t: 'light' | 'dark') => void; }
@@ -163,8 +164,8 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
           <Toggle label="التشغيل مع بدء ويندوز" checked={autostart} onChange={handleAutostart} />
         </SettingRow>
         <div className="divider" style={{ margin: 0 }} />
-        <SettingRow label="النقل عبر الإنترنت" sub="غير متاح بعد — النقل يتم عبر الشبكة المحلية فقط">
-          <span className="badge badge-neutral">قيد التطوير</span>
+        <SettingRow label="النقل عبر الإنترنت" sub="من «عبر الإنترنت» في القائمة، إلى أي جهاز لديه متصفح">
+          <span className="badge badge-success">متاح</span>
         </SettingRow>
         <div className="divider" style={{ margin: 0 }} />
         <SettingRow label="الاتصال عبر البلوتوث" sub="غير متاح بعد — بديل عند غياب Wi-Fi">
@@ -223,15 +224,15 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
       {/* Updates */}
       <Section title="التحديثات" icon={<Download size={16} />}>
         {update ? (
-          <SettingRow label={`يتوفر الإصدار ${update.version}`} sub={update.notes || 'اضغط للتحديث وإعادة التشغيل'}>
+          <SettingRow label={`يتوفر الإصدار ${update.version}`} sub={update.page ? 'نزّله وثبّته فوق النسخة الحالية' : update.notes || 'اضغط للتحديث وإعادة التشغيل'}>
             <button
               className="btn btn-sm btn-primary"
               disabled={updateState === 'installing'}
-              onClick={handleInstallUpdate}
+              onClick={update.page ? () => void openUrl(update.page!) : handleInstallUpdate}
             >
               {updateState === 'installing'
                 ? `جارٍ التحديث ${Math.round(updateProgress * 100)}%`
-                : 'تحديث الآن'}
+                : update.page ? 'تنزيل' : 'تحديث الآن'}
             </button>
           </SettingRow>
         ) : (

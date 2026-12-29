@@ -30,6 +30,8 @@
 base64 -w0 ~/.devicelink/devicelink-release.jks
 ```
 
+إن تغيّر keystore أندرويد فحدّث بصمته في `web/public/.well-known/assetlinks.json`، وإلا فلن تُفتح روابط الموقع في التطبيق.
+
 `GITHUB_TOKEN` متوفّر تلقائياً — لا يُضاف.
 
 ## كل إصدار

@@ -32,7 +32,12 @@ QR code, the other opens it. No install, no account.
 - **Texts and links** go the same way and arrive without a prompt.
 - **More to send:** folders (as a zip, up to 4 GB), camera photos and voice notes,
   with an option to shrink photos.
-- **Arabic and English,** following the browser's language.
+- **Knowing who is there.** Both screens show the same four pictures, derived from
+  the connection's own keys. A link can also be made to work only once.
+- **Notifications and history.** Both stay on the device.
+- **Arabic and English, light and dark,** following the device until changed.
+- **The apps' download section** links to `/download/android` and
+  `/download/windows`, which lead to the newest release on GitHub.
 - **On the home screen.** The site installs like an app. On Android it then
   appears in the share menu of the gallery and other apps; iPhone does not let
   web apps do that.
@@ -43,8 +48,9 @@ QR code, the other opens it. No install, no account.
 ## Limits
 
 - Bytes only move while both pages are open.
-- Some networks block direct connections. Those need a TURN server, which relays
-  the (still encrypted) traffic; set it in `ICE_SERVERS`.
+- Some networks block direct connections. Then the server passes the bytes on,
+  encrypted so that it cannot read them: up to 1 GB per connection and
+  `RELAY_DAILY_GB` a day in total. A TURN server in `ICE_SERVERS` avoids that.
 - Saving a received file copies it, so for a moment it takes twice its size. In
   private windows without storage, files have to fit in memory (up to 1 GB).
 
@@ -73,6 +79,7 @@ For development run `npm start` and, in a second terminal, `npm run dev`.
 |---------------|--------------------|-----------------------------------------|
 | `PORT`        | `8080`             | HTTP and WebSocket port                 |
 | `ICE_SERVERS` | public STUN servers| JSON array of `RTCIceServer`, e.g. TURN |
+| `RELAY_DAILY_GB` | `3`            | Traffic the server may relay a day; `0` turns it off |
 
 ## Deploy
 

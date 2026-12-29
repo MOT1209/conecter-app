@@ -1,4 +1,6 @@
 import { Lanes } from './lanes.ts';
+import { Relay } from './relay.ts';
+import type { Channel } from './transfers.ts';
 import type { Room } from './room.ts';
 
 /**
@@ -7,16 +9,19 @@ import type { Room } from './room.ts';
  * Each connection attempt has its own random id on both sides. Peers exchange
  * ids with `hello`; an unfamiliar id means the other side started over, so this
  * side does too. The higher id makes the offer, so they never both do.
+ *
+ * When a direct connection fails, the next attempt goes through the server. Either
+ * side can ask for that in its `hello`, so both always try the same way.
  */
 export type LinkState = 'joining' | 'waiting' | 'linking' | 'connected' | 'failed' | 'full' | 'offline';
 
 type Signal = { from: string; to?: string } & (
-  | { kind: 'hello' }
+  | { kind: 'hello'; relay?: boolean }
   | { kind: 'description'; description: RTCSessionDescriptionInit }
   | { kind: 'candidate'; candidate: RTCIceCandidateInit }
 );
 
-const LINK_TIMEOUT_MS = 20_000;
+const LINK_TIMEOUT_MS = 15_000;
 const MAX_ATTEMPTS = 3;
 
 /** Survives a reload of this tab, so the server recognises us coming back. */
@@ -28,10 +33,21 @@ function tabId(): string {
   return id;
 }
 
+export interface Opened {
+  channel: Channel;
+  lanes: () => Channel[];
+  /** The same on both sides, and different for every connection. */
+  context: string;
+  relayed: boolean;
+}
+
 export class Link {
   private socket: WebSocket | null = null;
   private pc: RTCPeerConnection | null = null;
-  private channel: RTCDataChannel | null = null;
+  private relay: Relay | null = null;
+  private channel: Channel | null = null;
+  /** Changes only together with `me`, or the two sides could disagree. */
+  private wantRelay = false;
   private lanes: Lanes | null = null;
   private me = crypto.randomUUID();
   private remote: string | null = null;
@@ -43,12 +59,12 @@ export class Link {
   private outbox = Promise.resolve();
   private inbox = Promise.resolve();
   private closed = false;
-  private readonly room: Room;
+  private room: Room;
   private readonly iceServers: RTCIceServer[];
   private readonly laneCount: number;
   private readonly events: {
     state(state: LinkState): void;
-    open(channel: RTCDataChannel, lanes: () => RTCDataChannel[]): void;
+    open(opened: Opened): void;
     lost(): void;
     message(data: string | ArrayBuffer): void;
   };
@@ -65,8 +81,14 @@ export class Link {
   }
 
   retry() {
-    this.attempts = 0;
+    this.attempts = -1; // so the next one is direct again
     this.restart();
+  }
+
+  /** Meet in another room from now on, without interrupting the connection. */
+  move(room: Room) {
+    this.room = room;
+    this.connectSocket();
   }
 
   close = () => {
@@ -83,6 +105,9 @@ export class Link {
 
   private connectSocket() {
     clearTimeout(this.socketTimer);
+    const old = this.socket;
+    this.socket = null; // so that its closing is not taken for a problem
+    old?.close();
     const url = new URL('/signal', location.href);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     url.hash = '';
@@ -100,6 +125,11 @@ export class Link {
       this.peerPresent = message.type === 'joined' ? message.peer : message.type === 'peer-joined';
       if (this.peerPresent) {
         this.attempts = 0;
+        if (!this.isConnected()) {
+          this.dropPeer();
+          this.me = crypto.randomUUID();
+          this.wantRelay = false;
+        }
         this.hello();
       }
       this.report();
@@ -128,34 +158,67 @@ export class Link {
     }).catch(console.error);
   }
 
-  private hello() { this.signal({ kind: 'hello', from: this.me }); }
+  private hello() { this.signal({ kind: 'hello', from: this.me, relay: this.wantRelay }); }
 
   private async onSignal(sealed: string) {
     const message = await this.room.open(sealed) as Signal | null;
     if (!message || message.from === this.me || this.closed) return;
 
     if (message.kind === 'hello') {
-      if (message.from === this.remote && this.pc) return;
+      if (message.from === this.remote && (this.pc || this.relay)) return;
       this.dropPeer();
       this.remote = message.from;
       this.hello();
-      await this.startPeer();
+      if (this.wantRelay || message.relay) this.startRelay(); else await this.startPeer();
       return;
     }
     if (message.from !== this.remote || message.to !== this.me || !this.pc) return;
 
-    if (message.kind === 'description') {
-      await this.pc.setRemoteDescription(message.description);
+    const { pc } = this;
+    if (message.kind === 'candidate') {
+      // Others may still work.
+      await pc.addIceCandidate(message.candidate).catch(error => console.warn('[link]', error));
+      return;
+    }
+    await this.describe(pc, async () => {
+      await pc.setRemoteDescription(message.description);
       if (message.description.type === 'offer') {
-        await this.pc.setLocalDescription();
+        await pc.setLocalDescription();
         this.sendDescription();
       }
-    } else {
-      await this.pc.addIceCandidate(message.candidate);
+    });
+  }
+
+  /** Browsers now and then refuse a description; starting over beats waiting for the timeout. */
+  private async describe(pc: RTCPeerConnection, work: () => Promise<void>) {
+    try {
+      await work();
+    } catch (error) {
+      if (this.pc !== pc) return; // given up in the meantime
+      console.warn('[link]', error);
+      this.restart(false);
     }
   }
 
   // ── Peer connection ────────────────────────────────────────────────────────
+
+  private startRelay() {
+    const remote = this.remote!;
+    const relay = new Relay(this.room, this.me, remote);
+    this.relay = relay;
+    this.report();
+    this.linkTimer = setTimeout(() => this.restart(), LINK_TIMEOUT_MS);
+    relay.onopen = () => {
+      if (this.relay !== relay) return;
+      clearTimeout(this.linkTimer);
+      this.attempts = 0;
+      this.channel = relay;
+      this.report();
+      this.events.open({ channel: relay, lanes: () => [], context: relay.context, relayed: true });
+    };
+    relay.onmessage = ({ data }) => { if (this.relay === relay) this.events.message(data); };
+    relay.onclose = () => { if (this.relay === relay) this.restart(); };
+  }
 
   private async startPeer() {
     const pc = new RTCPeerConnection({ iceServers: this.iceServers });
@@ -186,7 +249,9 @@ export class Link {
         if (this.channel === channel) this.events.message(data);
       });
       this.lanes = lanes;
-      this.events.open(channel, () => lanes.open());
+      const context = [pc.localDescription, pc.remoteDescription]
+        .map(d => /a=fingerprint:(.+)/.exec(d?.sdp ?? '')?.[1].trim()).sort().join(' ');
+      this.events.open({ channel, lanes: () => lanes.open(), context, relayed: false });
     };
     channel.onmessage = event => {
       if (this.channel === channel && !this.lanes?.receive(event.data)) this.events.message(event.data);
@@ -194,8 +259,10 @@ export class Link {
     channel.onclose = () => { if (this.pc === pc) this.restart(); };
 
     if (this.me > remote) {
-      await pc.setLocalDescription();
-      this.sendDescription();
+      await this.describe(pc, async () => {
+        await pc.setLocalDescription();
+        this.sendDescription();
+      });
     }
   }
 
@@ -209,21 +276,29 @@ export class Link {
   private dropPeer() {
     clearTimeout(this.linkTimer);
     const wasOpen = this.channel !== null;
-    const pc = this.pc;
+    const { pc, relay } = this;
     this.pc = null;
+    this.relay = null;
     this.channel = null;
     this.remote = null;
     this.lanes?.close();
     this.lanes = null;
     pc?.close();
+    relay?.close();
     if (wasOpen) this.events.lost();
   }
 
-  private restart() {
+  /** `blocked`: the network may be the reason, so go through the server next. */
+  private restart(blocked = true) {
     if (this.closed) return;
+    // One that worked for a while is tried the same way again.
+    const worked = this.channel !== null;
+    const relayed = this.relay !== null;
     this.dropPeer();
     this.me = crypto.randomUUID();
-    if (this.peerPresent && ++this.attempts > MAX_ATTEMPTS) { this.events.state('failed'); return; }
+    if (this.peerPresent && !worked) this.attempts++;
+    this.wantRelay = worked ? relayed : this.attempts > (blocked ? 0 : 1);
+    if (this.peerPresent && this.attempts > MAX_ATTEMPTS) { this.events.state('failed'); return; }
     if (this.peerPresent) this.hello();
     this.report();
   }

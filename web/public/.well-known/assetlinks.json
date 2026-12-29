@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.alking.wasl",
+      "sha256_cert_fingerprints": ["DC:66:5B:82:93:B7:31:F8:10:57:55:61:00:F8:D5:B7:30:B3:65:F0:32:80:F6:79:2C:2C:70:7F:B2:63:1F:A7"]
+    }
+  }
+]

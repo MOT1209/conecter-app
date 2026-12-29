@@ -100,6 +100,7 @@ export function joinGroup(group: string, ready: (secret: string) => void, full: 
 
 interface Member {
   id: string; name: string; device?: Device; session: Session; state: LinkState;
+  check: number[] | null;
   /** Transfer keys by item. */
   keys: Map<Entry, string>;
 }
@@ -110,6 +111,7 @@ export interface MemberView {
   /** Of what was sent to this device. */
   bytes: number; size: number; speed: number; done: number; count: number; waiting: boolean;
   incoming: Transfer[];
+  check: number[] | null;
 }
 export interface ItemView {
   index: number; name: string; size: number; text?: string;
@@ -180,6 +182,7 @@ export class Group {
           done: sent.filter(t => t.status === 'done').length, count: sent.length,
           waiting: sent.some(t => t.status === 'offered' && t.text === undefined),
           incoming: all.filter(t => t.direction === 'in'),
+          check: m.check,
         };
       }),
       items: this.entries.map((entry, index) => {
@@ -210,10 +213,11 @@ export class Group {
     if (this.members.length >= MAX_MEMBERS) { void this.lobby.send({ t: 'full', member: id }); return; }
     if (!device) for (let n = 2, base = name; this.members.some(m => m.name === name); n++) name = `${base} ${n}`;
     const member: Member = {
-      id, name, device, state: 'joining', keys: new Map(),
+      id, name, device, state: 'joining', check: null, keys: new Map(),
       session: new Session(secret, GROUP_LANES, {
         state: state => { member.state = state; this.changed(); },
         changed: this.changed,
+        check: code => { member.check = code; this.changed(); },
       }),
     };
     this.members.push(member);

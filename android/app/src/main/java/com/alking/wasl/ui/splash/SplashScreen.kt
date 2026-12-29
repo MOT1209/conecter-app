@@ -29,7 +29,7 @@ fun SplashScreen(onFinished: () -> Unit) {
     LaunchedEffect(Unit) {
         alpha.animateTo(1f, tween(500))
         scale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
-        delay(1200)
+        delay(400)
         onFinished()
     }
 
@@ -50,7 +50,7 @@ fun SplashScreen(onFinished: () -> Unit) {
             Image(
                 painter = painterResource(R.drawable.logo_wasl),
                 contentDescription = null,
-                modifier = Modifier.size(80.dp).clip(RoundedCornerShape(24.dp))
+                modifier = Modifier.size(80.dp)
             )
 
             Text(
