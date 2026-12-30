@@ -1,6 +1,7 @@
 import { check } from '@tauri-apps/plugin-updater';
 import { getVersion } from '@tauri-apps/api/app';
 import { relaunch } from '@tauri-apps/plugin-process';
+import { invoke } from '@tauri-apps/api/core';
 
 export interface UpdateInfo {
   version: string;
@@ -10,6 +11,9 @@ export interface UpdateInfo {
 }
 
 const SITE = 'https://conecter-app.onrender.com';
+
+/** Installed from the Microsoft Store, which updates it; Wasl must not do so itself. */
+export const isPackaged = () => invoke<boolean>('is_packaged').catch(() => false);
 
 /** Whether version `a` is after `b`; both are numbers with dots. */
 export function isNewer(a: string, b: string): boolean {
@@ -35,6 +39,7 @@ async function newerOnSite(): Promise<UpdateInfo | null> {
  * endpoint unreachable) — a failed check must never block using the app.
  */
 export async function checkForUpdate(): Promise<UpdateInfo | null> {
+  if (await isPackaged()) return null;
   try {
     const update = await check();
     if (!update) return newerOnSite();

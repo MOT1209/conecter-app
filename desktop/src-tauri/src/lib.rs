@@ -3,6 +3,7 @@ mod connection_manager;
 mod error;
 mod internet;
 mod network;
+mod packaged;
 mod security;
 
 use std::sync::{Arc, Mutex};
@@ -305,18 +306,31 @@ fn remove_device(device_id: String) {
 
 /// Whether Wasl launches with Windows. On by default after install, because the
 /// desktop can only receive files while it is running.
-#[tauri::command]
+// Off the main thread: a package's startup task is asked asynchronously.
+#[tauri::command(async)]
 fn get_autostart_enabled(app: tauri::AppHandle) -> bool {
     use tauri_plugin_autostart::ManagerExt;
+    if packaged::is_packaged() {
+        return packaged::startup_enabled();
+    }
     app.autolaunch().is_enabled().unwrap_or(false)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_autostart_enabled(app: tauri::AppHandle, enabled: bool) -> Result<(), AppError> {
     use tauri_plugin_autostart::ManagerExt;
+    if packaged::is_packaged() {
+        return packaged::set_startup(enabled).map_err(AppError::Other);
+    }
     let manager = app.autolaunch();
     let result = if enabled { manager.enable() } else { manager.disable() };
     result.map_err(|e| AppError::Other(e.to_string()))
+}
+
+/// Whether Wasl was installed as a package, which Windows then keeps up to date.
+#[tauri::command]
+fn is_packaged() -> bool {
+    packaged::is_packaged()
 }
 
 /// Turn autostart on once, the first time the app is ever launched. After that
@@ -324,6 +338,11 @@ fn set_autostart_enabled(app: tauri::AppHandle, enabled: bool) -> Result<(), App
 /// the next start. The marker lives next to the other per-install state.
 fn enable_autostart_on_first_run(app: &tauri::AppHandle) {
     use tauri_plugin_autostart::ManagerExt;
+
+    // The Store wants the user to choose this (policy 10.2.8).
+    if packaged::is_packaged() {
+        return;
+    }
 
     let Some(mut marker) = dirs::data_local_dir() else { return };
     marker.push("Wasl");
@@ -447,6 +466,7 @@ pub fn run() {
             remove_device,
             get_autostart_enabled,
             set_autostart_enabled,
+            is_packaged,
             internet::open_internet,
         ])
         .run(tauri::generate_context!())

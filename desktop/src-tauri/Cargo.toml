@@ -57,3 +57,7 @@ tokio-rustls = "0.25"
 rustls-pki-types = "1"
 hex = "0.4"
 
+[target.'cfg(windows)'.dependencies]
+# Package identity and the startup task of the Microsoft Store build. The same
+# version Tauri uses, so nothing extra is compiled.
+windows = { version = "0.61", features = ["ApplicationModel", "Foundation"] }

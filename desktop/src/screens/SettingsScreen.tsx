@@ -3,7 +3,9 @@ import { Monitor, Shield, FolderOpen, Globe, Moon, Sun, Info, Clipboard, Downloa
 import { invoke } from '@tauri-apps/api/core';
 import { getVersion } from '@tauri-apps/api/app';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { checkForUpdate, installUpdate, UpdateInfo } from '../lib/updater';
+import { checkForUpdate, installUpdate, isPackaged, UpdateInfo } from '../lib/updater';
+
+const PRIVACY_URL = 'https://conecter-app.onrender.com/privacy.html';
 
 interface Props { theme: 'light' | 'dark'; onThemeChange: (t: 'light' | 'dark') => void; }
 
@@ -78,6 +80,7 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
   const [autoDiscover, setAutoDiscover] = usePref('autoDiscover', true);
   const [autoReconnect, setAutoReconnect] = usePref('autoReconnect', true);
   const [appVersion, setAppVersion] = useState('');
+  const [packaged, setPackaged] = useState(false);
 
   useEffect(() => {
     invoke<boolean>('get_clipboard_sync_enabled').then(setClipboardSync).catch(() => {});
@@ -86,13 +89,14 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
       .then(setSystemInfo)
       .catch(() => {});
     invoke<boolean>('get_autostart_enabled').then(setAutostart).catch(() => {});
+    void isPackaged().then(setPackaged);
     getVersion().then(setAppVersion).catch(() => {});
     checkForUpdate().then(setUpdate).catch(() => {});
   }, []);
 
   const handleAutostart = async (v: boolean) => {
     setAutostart(v);
-    try { await invoke('set_autostart_enabled', { enabled: v }); } catch {}
+    try { await invoke('set_autostart_enabled', { enabled: v }); } catch { setAutostart(!v); }
   };
 
   const handleCheckUpdate = async () => {
@@ -223,7 +227,11 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
 
       {/* Updates */}
       <Section title="التحديثات" icon={<Download size={16} />}>
-        {update ? (
+        {packaged ? (
+          <SettingRow label="التحديث التلقائي" sub="يحدّثه متجر Microsoft">
+            <span className="badge badge-success">مفعّل</span>
+          </SettingRow>
+        ) : update ? (
           <SettingRow label={`يتوفر الإصدار ${update.version}`} sub={update.page ? 'نزّله وثبّته فوق النسخة الحالية' : update.notes || 'اضغط للتحديث وإعادة التشغيل'}>
             <button
               className="btn btn-sm btn-primary"
@@ -249,7 +257,7 @@ export function SettingsScreen({ theme, onThemeChange }: Props) {
         <SettingRow label="الإصدار"><span className="text-secondary">{appVersion || '—'}</span></SettingRow>
         <div className="divider" style={{ margin: 0 }} />
         <SettingRow label="الخصوصية">
-          <button className="btn btn-ghost btn-sm">عرض</button>
+          <button className="btn btn-ghost btn-sm" onClick={() => void openUrl(PRIVACY_URL)}>عرض</button>
         </SettingRow>
         <div className="divider" style={{ margin: 0 }} />
         <SettingRow label="مكتبات مفتوحة المصدر">

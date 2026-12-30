@@ -1,0 +1,154 @@
+# Packs the Windows app as for the Microsoft Store and tries it out: installs it,
+# runs it, updates it and removes it. Also checks the ordinary installer still works.
+# Nothing is published. The package here has a test identity and a throw-away
+# certificate, so it cannot be submitted; release.yml makes the one that can.
+name: Microsoft Store package
+
+on:
+  push:
+    branches: ["**"]
+    paths: ["desktop/**", ".github/workflows/msix.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: msix-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      IDENTITY: WaslTest.NotForSubmission
+      PUBLISHER: CN=Wasl Test
+      COMPUTERNAME: WASL-PC
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+
+      - name: Build the app and its installer
+        working-directory: desktop
+        run: |
+          npm ci
+          '{"bundle":{"createUpdaterArtifacts":false}}' > unsigned.conf.json
+          npx tauri build --bundles nsis --config unsigned.conf.json
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: The app needs no Visual C++ runtime
+        run: |
+          $exe = [IO.File]::ReadAllText("desktop/src-tauri/target/release/desktop.exe", [Text.Encoding]::Latin1)
+          if ($exe -match '(?i)vcruntime140\.dll|msvcp140\.dll') { throw "needs $($Matches[0]), which a package cannot install" }
+
+      - name: Prepare the check
+        working-directory: desktop/src-tauri/msix
+        run: |
+          npm install --no-save --no-package-lock playwright-core@1.56
+          $key = 'HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $key -Force | Out-Null
+          foreach ($exe in 'Wasl.exe', 'desktop.exe') {
+            New-ItemProperty $key -Name $exe -Value '--remote-debugging-port=9222' -Force | Out-Null
+          }
+
+      - name: The installer still works
+        working-directory: desktop/src-tauri
+        run: |
+          $version = (Get-Content tauri.conf.json -Raw | ConvertFrom-Json).version
+          $setup = Get-Item target/release/bundle/nsis/*-setup.exe
+          Start-Process $setup /S -Wait
+          Start-Process "$env:LOCALAPPDATA\Wasl\desktop.exe"
+          node msix/check-app.mjs installer $version "$env:RUNNER_TEMP\screenshots"
+          if ($LASTEXITCODE) { exit 1 }
+          Get-Process desktop | Stop-Process -Force
+          Start-Sleep 3
+          Start-Process "$env:LOCALAPPDATA\Wasl\uninstall.exe" /S -Wait
+          Start-Sleep 5
+          Remove-Item "$env:LOCALAPPDATA\Wasl" -Recurse -Force -ErrorAction SilentlyContinue
+
+      - name: Pack two versions
+        id: pack
+        working-directory: desktop/src-tauri
+        run: |
+          $common = @{ Exe = 'target/release/desktop.exe'; IdentityName = $env:IDENTITY; Publisher = $env:PUBLISHER; PublisherDisplayName = 'Wasl Test'; OutDir = "$env:RUNNER_TEMP\msix" }
+          ./msix/pack.ps1 -Version 1.0.0 @common
+          ./msix/pack.ps1 -Version 1.0.1 @common
+          $refused = $false
+          try { ./msix/pack.ps1 -Version 0.5.0 @common } catch { $refused = $true }
+          if (-not $refused) { throw 'packed a version the Store refuses' }
+
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $env:PUBLISHER -CertStoreLocation Cert:\CurrentUser\My
+          Export-Certificate $cert -FilePath "$env:RUNNER_TEMP\test.cer" | Out-Null
+          Import-Certificate "$env:RUNNER_TEMP\test.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" | Sort-Object { [version] $_.Directory.Parent.Name } | Select-Object -Last 1
+          foreach ($package in Get-ChildItem "$env:RUNNER_TEMP\msix\*.msix") {
+            & $signtool sign /fd SHA256 /sha1 $cert.Thumbprint $package
+            if ($LASTEXITCODE) { exit 1 }
+          }
+
+      - name: Install, run, update and remove the package
+        working-directory: desktop/src-tauri
+        run: |
+          $version = (Get-Content tauri.conf.json -Raw | ConvertFrom-Json).version
+          function Test-Wasl([string] $number) {
+            Add-AppxPackage "$env:RUNNER_TEMP\msix\Wasl-${number}_x64.msix"
+            $package = Get-AppxPackage $env:IDENTITY
+            if ($package.Version -ne "$number.0" -or $package.Architecture -ne 'X64') { throw "installed $($package.PackageFullName)" }
+            Start-Process "shell:AppsFolder\$($package.PackageFamilyName)!Wasl"
+            $answer = node msix/check-app.mjs packaged $version
+            if ($LASTEXITCODE) { throw "check of $number failed" }
+            $process = Get-Process Wasl
+            if ($process.Path -notlike "*\WindowsApps\$($package.PackageFullName)\*") { throw "ran from $($process.Path)" }
+            $rules = Get-NetFirewallApplicationFilter -PolicyStore ActiveStore | Where-Object Program -like "*$($package.PackageFullName)*"
+            Write-Host "firewall rules: $(@($rules).Count)"
+            $process | Stop-Process -Force
+            Start-Sleep 3
+            Write-Host $answer
+            ($answer | ConvertFrom-Json).device
+          }
+          $first = Test-Wasl 1.0.0
+          $second = Test-Wasl 1.0.1
+          if (-not $first -or $first -ne $second) { throw "the update lost the app's data: '$first' then '$second'" }
+          Get-AppxPackage $env:IDENTITY | Remove-AppxPackage
+          if (Get-AppxPackage $env:IDENTITY) { throw 'still installed' }
+
+      # Microsoft's own pre-check. Its report is kept to read; it is not always
+      # able to run on a build machine, so it does not decide.
+      - name: Windows App Certification Kit
+        if: "!cancelled() && steps.pack.outcome == 'success'"
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          $appcert = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
+          if (-not (Test-Path $appcert)) { Write-Host '::notice::App Certification Kit is not on this machine.'; exit 0 }
+          & $appcert reset
+          & $appcert test -appxpackagepath "$env:RUNNER_TEMP\msix\Wasl-1.0.0_x64.msix" -reportoutputpath "$env:RUNNER_TEMP\wack.xml"
+          if (Test-Path "$env:RUNNER_TEMP\wack.xml") {
+            $report = [xml](Get-Content "$env:RUNNER_TEMP\wack.xml" -Raw)
+            Write-Host "overall: $($report.REPORT.OVERALL_RESULT)"
+            $report.SelectNodes('//TEST') | ForEach-Object { Write-Host "$($_.RESULT.InnerText)  $($_.NAME)  $(($_.MESSAGES.MESSAGE.TEXT) -join ' | ')" }
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: msix-test
+          path: |
+            ${{ runner.temp }}/msix/*.msix
+            ${{ runner.temp }}/screenshots/*.png
+            ${{ runner.temp }}/wack.xml
