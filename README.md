@@ -4,15 +4,15 @@
 
 # Wasl
 
-Secure file transfer between your phone and PC — over your local network.
-No cloud, no account, no internet.
+Secure file transfer between your phone and PC — on your own network without internet,
+or between any two devices anywhere. No account.
 
 [![Release](https://github.com/MOT1209/conecter-app/actions/workflows/release.yml/badge.svg)](https://github.com/MOT1209/conecter-app/actions/workflows/release.yml)
 [![Latest release](https://img.shields.io/github/v/release/MOT1209/conecter-app?include_prereleases&sort=semver)](https://github.com/MOT1209/conecter-app/releases/latest)
 [![License: MIT](https://img.shields.io/github/license/MOT1209/conecter-app)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platform-Android%20%7C%20Windows-informational)
 
-**English** · [العربية](#arabic)
+**English** · [العربية](#arabic) · [Web version](https://conecter-app.onrender.com)
 
 [Download](#download) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Security](#security) · [Protocol](shared/protocol.md)
 
@@ -29,6 +29,8 @@ No cloud, no account, no internet.
 | | |
 |---|---|
 | **File transfer** | Direct TCP stream over the LAN — no upload, no size limit, no wait |
+| **Over the internet** | Any device with a browser, by link, QR code or four-digit code; encrypted, resumes where it stopped |
+| **In-app updates** | Android downloads a newer release from inside the app; Windows tells you about it |
 | **Clipboard sync** | Copy text on one device, it appears on the other |
 | **Link sharing** | Open a URL from one device's browser on the other with one tap |
 | **Auto-discovery** | mDNS finds devices on the network — no manual IP entry |
@@ -52,7 +54,7 @@ and answer mDNS. It does not defend against code execution on the device itself.
 | Consent gate | An approval dialog blocks any disk write; letting it time out is a rejection |
 | Session | Automatic expiry after 60 minutes |
 | Path safety | `canonicalPath` guard in `TcpReceiver` prevents path traversal |
-| Scope | All connections stay on the local network — no external port |
+| Scope | These connections stay on the local network — no external port. Sending over the internet is separate: see [`web/`](web/README.md) |
 
 Full specification: [`shared/protocol.md`](shared/protocol.md).
 
@@ -63,6 +65,8 @@ Full specification: [`shared/protocol.md`](shared/protocol.md).
 **Desktop** — Tauri 2 · Rust · React 19 · TypeScript · Vite · `tokio-tungstenite` · `mdns-sd`
 
 **Android** — Kotlin · Jetpack Compose · Material 3 · Coroutines · StateFlow · CameraX · NSD/mDNS
+
+**Web** — React 19 · TypeScript · Vite · WebRTC · Web Crypto · a Node server, or Cloudflare Workers
 
 ---
 
@@ -75,7 +79,11 @@ From the [**releases page**](https://github.com/MOT1209/conecter-app/releases/la
 | Android | `Wasl-<version>.apk` | Enable "Install unknown apps" for your browser / file manager |
 | Windows | `Wasl-<version>_x64-setup.exe` or `…_x64_en-US.msi` | Not Authenticode-signed → SmartScreen: **More info → Run anyway** |
 
-Updating means downloading the newer build — there is no in-app auto-update.
+Files received from the computer are in **Downloads/Wasl** on the phone.
+
+Updating: the Android app offers a newer release when you open it (or from its
+settings). The Windows app says there is one and opens the download; installing it
+by itself needs a [signing key](docs/RELEASING.md).
 
 ---
 
@@ -164,6 +172,8 @@ desktop/    Tauri 2 + React + TypeScript
     clipboard_sync.rs
     transfer_optimizer.rs
 
+web/        Browser version and its server (web/README.md)
+
 shared/protocol.md   JSON message spec
 docs/                design spec · UI/UX review · releasing
 ```
@@ -182,6 +192,7 @@ Release. Details and required secrets: [`docs/RELEASING.md`](docs/RELEASING.md).
 
 | Document | About |
 |---|---|
+| [`web/README.md`](web/README.md) | The browser version: how it works, running and deploying it |
 | [`shared/protocol.md`](shared/protocol.md) | Wire protocol |
 | [`docs/UI-UX-Design-Spec.md`](docs/UI-UX-Design-Spec.md) | Design system and screen map |
 | [`docs/ui-ux-review.html`](docs/ui-ux-review.html) | UI/UX review |
@@ -203,7 +214,9 @@ Release. Details and required secrets: [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ## وصل — بالعربية
 
-**نقل ملفات آمن بين هاتفك وحاسوبك عبر شبكتك المحلية. بلا سحابة، بلا حساب، بلا إنترنت.**
+**نقل ملفات آمن بين هاتفك وحاسوبك على شبكتك دون إنترنت، أو بين أي جهازين في أي مكان. بلا حساب.**
+
+[افتح نسخة الويب](https://conecter-app.onrender.com)
 
 [الإنجليزية ↑](#wasl)
 
@@ -212,6 +225,8 @@ Release. Details and required secrets: [`docs/RELEASING.md`](docs/RELEASING.md).
 | | |
 |---|---|
 | **نقل الملفات** | تدفّق TCP مباشر عبر الشبكة — بلا رفع، بلا حدود حجم، بلا انتظار |
+| **عبر الإنترنت** | أي جهاز فيه متصفح، برابط أو رمز QR أو رقم من 4 خانات؛ مشفّر ويُكمل إن انقطع |
+| **تحديث من داخل التطبيق** | أندرويد ينزّل الإصدار الأحدث من داخله؛ ويندوز يخبرك به |
 | **مزامنة الحافظة** | انسخ نصاً على جهاز، يظهر فوراً على الآخر |
 | **مشاركة الروابط** | افتح رابطاً من متصفح جهاز على الجهاز الآخر بنقرة |
 | **اكتشاف تلقائي** | mDNS يجد الأجهزة على الشبكة — بلا إدخال IP يدوي |
@@ -227,7 +242,9 @@ Release. Details and required secrets: [`docs/RELEASING.md`](docs/RELEASING.md).
 | Android | `Wasl-<الإصدار>.apk` | فعّل «تثبيت تطبيقات غير معروفة» |
 | Windows | `Wasl-<الإصدار>_x64-setup.exe` أو `…_x64_en-US.msi` | غير موقّع Authenticode → SmartScreen: «مزيد من المعلومات ← تشغيل على أي حال» |
 
-التحديث = تنزيل النسخة الأحدث؛ لا تحديث ذاتي داخل التطبيق.
+الملفات القادمة من الكمبيوتر تجدها على الهاتف في **التنزيلات / Wasl**.
+
+التحديث: تطبيق أندرويد يعرض الإصدار الأحدث عند فتحه (أو من الإعدادات). تطبيق ويندوز يخبرك به ويفتح التنزيل؛ وليثبّته وحده يحتاج [مفتاح توقيع](docs/RELEASING.md).
 
 ### البدء السريع
 
@@ -251,9 +268,18 @@ cd android && .\gradlew.bat installDebug
 - توقيع **Ed25519** على كل أمر تحكّم قبل تنفيذه.
 - **بوابة قبول** توقف الكتابة على القرص؛ انتهاء المهلة = رفض.
 - انتهاء صلاحية الجلسة تلقائياً بعد 60 دقيقة.
-- كل الاتصالات داخل الشبكة المحلية — لا منفذ خارجي.
+- اتصالات «على شبكتي» كلها داخل الشبكة المحلية، دون منفذ خارجي. الإرسال عبر الإنترنت منفصل: انظر [`web/`](web/README.md).
 
 التفاصيل الكاملة، وهيكل المشروع، والبروتوكول: انظر [القسم الإنجليزي ↑](#wasl)
 و[`shared/protocol.md`](shared/protocol.md).
+
+</div>
+
+---
+
+<div align="center">
+
+**Developer / المطوّر:** Rashid<br>
+**Studio / الاستوديو:** Alkinggame STUDIO
 
 </div>

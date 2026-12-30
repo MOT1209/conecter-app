@@ -15,5 +15,5 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["src", "server", "test"]
+  "include": ["src", "server", "test", "worker"]
 }

@@ -1,17 +1,16 @@
 // The page inside the Android app: a stand-in for WebBridge.kt receives what the
 // page asks for. Needs `npm run build` first and Playwright with Chromium.
 import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 
+import { serve } from './serve.mjs';
+
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const PORT = 8095;
 const BASE = `http://localhost:${PORT}`;
-const server = spawn(process.execPath, ['server/main.ts'], { env: { ...process.env, PORT, ICE_SERVERS: '[]' } });
-server.stderr.pipe(process.stderr);
-await once(server.stdout, 'data');
+const server = await serve(PORT);
 const browser = await chromium.launch({ env: { ...process.env, LC_ALL: 'C.UTF-8' } });
 
 const files = new Map(); // id → what the app has been given

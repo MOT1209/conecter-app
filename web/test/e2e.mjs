@@ -2,7 +2,7 @@
 // Needs `npm run build` first and Playwright with Chromium available.
 // SHOTS=<dir> also saves screenshots.
 import { createRequire } from 'node:module';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -10,13 +10,13 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 
+import { serve } from './serve.mjs';
+
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const PORT = 8093;
 const BASE = `http://localhost:${PORT}`;
 const shots = process.env.SHOTS;
-const server = spawn(process.execPath, ['server/main.ts'], { env: { ...process.env, PORT, ICE_SERVERS: '[]' } });
-server.stderr.pipe(process.stderr);
-await once(server.stdout, 'data');
+const server = await serve(PORT);
 
 // Without a UTF-8 locale Chromium on Linux drops Arabic file names.
 const browser = await chromium.launch({
