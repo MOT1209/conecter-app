@@ -1,6 +1,6 @@
 [package]
 name = "desktop"
-version = "0.5.0"
+version = "0.5.1"
 description = "Wasl — secure file transfer between phone and PC"
 authors = ["Rashid (Alkinggame STUDIO)"]
 edition = "2021"
