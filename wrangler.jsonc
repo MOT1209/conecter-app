@@ -4,7 +4,8 @@
   "main": "web/worker/index.ts",
   "compatibility_date": "2026-09-01",
   "compatibility_flags": ["nodejs_compat"],
-  "build": { "command": "[ -d node_modules ] || npm ci; npm run build", "cwd": "web" },
+  // Works whether the dashboard's root directory is the repository or web/.
+  "build": { "command": "if [ -d web ]; then cd web; fi; [ -d node_modules ] || npm ci; npm run build" },
   "assets": {
     "directory": "web/dist",
     "binding": "ASSETS",
