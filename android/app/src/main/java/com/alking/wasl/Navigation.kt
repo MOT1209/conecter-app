@@ -238,6 +238,7 @@ fun MainNavigation(onThemeChanged: (Boolean) -> Unit) {
                     onDeviceNameChange    = { vm.setDeviceName(it) },
                     downloadPath          = vm.downloadPath(),
                     appVersion            = BuildConfig.VERSION_NAME,
+                    onCheckUpdate         = { vm.checkForUpdate(manual = true) },
                     pairedDevices         = paired,
                     onForgetDevice        = { id -> vm.forgetDevice(id); paired = vm.pairedDevices() },
                     onBack                = { backStack.removeLastOrNull() },

@@ -1,5 +1,6 @@
 package com.alking.wasl.update
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -37,5 +38,13 @@ class UpdateCheckerTest {
     @Test
     fun vPrefixAndWhitespaceTolerated() {
         assertTrue(isNewerVersion(" v0.3.0 ", "0.2.9"))
+    }
+
+    @Test
+    fun releaseNotesAreShownAsPlainText() {
+        assertEquals(
+            "وصل 0.5.0\n\nالجديد\n- شكل جديد",
+            plainNotes("<div dir=\"rtl\">\r\n\r\n## وصل 0.5.0\r\n\r\n### الجديد\r\n- **شكل جديد**\r\n\r\n</div>"),
+        )
     }
 }

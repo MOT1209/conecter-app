@@ -62,12 +62,22 @@ suspend fun fetchLatestRelease(): AvailableUpdate? = withContext(Dispatchers.IO)
         apkUrl?.let {
             AvailableUpdate(
                 version = tag,
-                notes = json.optString("body").take(300),
+                notes = plainNotes(json.optString("body")),
                 apkUrl = it,
             )
         }
     }.onFailure { Log.w(TAG, "تعذّر فحص التحديثات", it) }.getOrNull()
 }
+
+/** Release notes are written for GitHub's page; the dialog shows plain text. */
+internal fun plainNotes(body: String): String = body
+    .replace(Regex("<[^>]*>"), "")
+    .replace(Regex("(?m)^#+[ \\t]*"), "")
+    .replace("**", "")
+    .replace("\r", "")
+    .replace(Regex("\n{3,}"), "\n\n")
+    .trim()
+    .take(300)
 
 /**
  * Semver-ish comparison: true when [candidate] is strictly newer than [current].

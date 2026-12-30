@@ -113,7 +113,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             val found = fetchLatestRelease()
             _availableUpdate.value = found
-            if (manual && found == null) _message.value = "أنت على أحدث إصدار"
+            if (manual && found == null) _message.value = "لم أجد إصدارًا أحدث"
         }
     }
 
