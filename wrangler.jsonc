@@ -1,11 +1,12 @@
+// At the repository's root, so that Cloudflare builds it with its default settings.
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "wasl",
-  "main": "worker/index.ts",
+  "name": "conecter-app",
+  "main": "web/worker/index.ts",
   "compatibility_date": "2026-09-01",
   "compatibility_flags": ["nodejs_compat"],
+  "build": { "command": "[ -d node_modules ] || npm ci; npm run build", "cwd": "web" },
   "assets": {
-    "directory": "dist",
+    "directory": "web/dist",
     "binding": "ASSETS",
     // Everything else is a file, which Cloudflare serves without counting it.
     "run_worker_first": ["/signal", "/code", "/lobby", "/presence", "/relay", "/config.json", "/downloads.json", "/download/*", "/share"]
