@@ -24,3 +24,4 @@ QA-REPORT.html
 
 # Skills lock (auto-generated)
 skills-lock.json
+.wrangler/

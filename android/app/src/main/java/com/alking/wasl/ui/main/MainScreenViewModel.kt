@@ -92,8 +92,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     /** Directory incoming files land in — shown in settings. */
-    fun downloadPath(): String =
-        java.io.File(getApplication<Application>().getExternalFilesDir(null), "Wasl").absolutePath
+    fun downloadPath(): String = "التنزيلات (Download) / Wasl"
 
     // ─── In-app update ───────────────────────────────────────────────────────
 
@@ -113,7 +112,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             val found = fetchLatestRelease()
             _availableUpdate.value = found
-            if (manual && found == null) _message.value = "أنت على أحدث إصدار"
+            if (manual && found == null) _message.value = "لم أجد إصدارًا أحدث"
         }
     }
 

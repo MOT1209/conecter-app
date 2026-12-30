@@ -34,6 +34,7 @@ fun SettingsScreen(
     onDeviceNameChange: (String) -> Unit,
     downloadPath: String,
     appVersion: String,
+    onCheckUpdate: () -> Unit,
     pairedDevices: List<PairingPayload>,
     onForgetDevice: (String) -> Unit,
     onBack: () -> Unit,
@@ -131,6 +132,10 @@ fun SettingsScreen(
                 SettingsCard {
                     SettingRow("الإصدار") {
                         Text(appVersion, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    HorizontalDivider()
+                    SettingRow("التحديثات", sub = "يفحص وصل وجود إصدار أحدث عند فتحه") {
+                        TextButton(onClick = onCheckUpdate) { Text("بحث عن تحديث") }
                     }
                 }
             }

@@ -2,6 +2,10 @@ import type { Room } from './room.ts';
 
 const CURVE = { name: 'ECDH', namedCurve: 'P-256' };
 const text = new TextEncoder();
+/** The first byte of each message, inside the encryption. */
+const TEXT = 0, BYTES = 1, ARRIVED = 2;
+/** Say what arrived after this much; well under what a sender lets wait. */
+const ACK_EVERY = 256 * 1024;
 
 interface Keys { encrypt: CryptoKey; decrypt: CryptoKey }
 
@@ -18,6 +22,11 @@ export class Relay extends EventTarget {
   onclose: (() => void) | null = null;
   onmessage: ((event: { data: string | ArrayBuffer }) => void) | null = null;
   private waiting = 0; // bytes still being encrypted
+  // A server cannot always hold a fast sender back, so the receiver does.
+  private left = 0;
+  private confirmed = 0;
+  private arrived = 0;
+  private told = 0;
   private sent = 0;
   private received = 0;
   private outbox: Promise<void> = Promise.resolve();
@@ -62,26 +71,33 @@ export class Relay extends EventTarget {
         const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, this.keys.decrypt, data as ArrayBuffer);
         if (this.readyState !== 'open') return;
         const body = plain.slice(1);
-        this.onmessage?.({ data: new Uint8Array(plain)[0] ? body : new TextDecoder().decode(body) });
+        const kind = new Uint8Array(plain)[0];
+        if (kind === ARRIVED) {
+          this.confirmed = Number(new DataView(body).getBigUint64(0));
+          return;
+        }
+        this.arrived += body.byteLength;
+        this.onmessage?.({ data: kind === BYTES ? body : new TextDecoder().decode(body) });
+        if (this.arrived - this.told >= ACK_EVERY) {
+          this.told = this.arrived;
+          const total = new Uint8Array(8);
+          new DataView(total.buffer).setBigUint64(0, BigInt(this.arrived));
+          this.post(ARRIVED, total);
+        }
       }).catch(error => this.fail(error));
     };
     socket.onclose = () => this.end();
   }
 
-  get bufferedAmount() { return this.waiting + this.socket.bufferedAmount; }
+  get bufferedAmount() { return this.waiting + Math.max(this.socket.bufferedAmount, this.left - this.confirmed); }
 
   send(data: string | ArrayBuffer) {
     const body = typeof data === 'string' ? text.encode(data) : new Uint8Array(data);
-    const plain = new Uint8Array(1 + body.byteLength);
-    plain[0] = typeof data === 'string' ? 0 : 1;
-    plain.set(body, 1);
-    const iv = counter(this.sent++);
     this.waiting += body.byteLength;
-    this.outbox = this.outbox.then(async () => {
-      const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, this.keys!.encrypt, plain);
+    this.post(typeof data === 'string' ? TEXT : BYTES, body, () => {
       this.waiting -= body.byteLength;
-      if (this.readyState === 'open') this.socket.send(sealed);
-    }).catch(error => this.fail(error));
+      this.left += body.byteLength;
+    });
     // WebSockets do not say when they have room again.
     this.poll ??= setInterval(() => {
       if (this.bufferedAmount > this.bufferedAmountLowThreshold) return;
@@ -92,6 +108,19 @@ export class Relay extends EventTarget {
   }
 
   close() { this.end(); }
+
+  /** Encrypts and sends, in the order asked. */
+  private post(kind: number, body: Uint8Array, encrypted?: () => void) {
+    const plain = new Uint8Array(1 + body.byteLength);
+    plain[0] = kind;
+    plain.set(body, 1);
+    const iv = counter(this.sent++);
+    this.outbox = this.outbox.then(async () => {
+      const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, this.keys!.encrypt, plain);
+      encrypted?.();
+      if (this.readyState === 'open') this.socket.send(sealed);
+    }).catch(error => this.fail(error));
+  }
 
   private fail(error: unknown) {
     if (this.readyState !== 'closed') console.error('[relay]', error);

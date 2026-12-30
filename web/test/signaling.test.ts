@@ -2,7 +2,7 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import type { AddressInfo } from 'node:net';
+import { connect, type AddressInfo } from 'node:net';
 import { WebSocket } from 'ws';
 import { attachSignaling } from '../server/signaling.ts';
 
@@ -99,4 +99,14 @@ test('presence shows saved devices to each other, not to other tabs of the same 
   assert.deepEqual([await a.next(), await b.next()], [{ id, state: 'calling' }, { id, state: 'here' }]);
   b.socket.close();
   assert.deepEqual(await a.next(), { id, state: 'away' });
+});
+
+test('an unreadable address closes only that socket', async () => {
+  const raw = connect(port, 'localhost');
+  await once(raw, 'connect');
+  raw.write('GET //[ HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+    'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n');
+  raw.resume();
+  await once(raw, 'close');
+  assert.deepEqual(await join('f'.repeat(32), 'client-a').next(), { type: 'joined', peer: false });
 });
