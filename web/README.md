@@ -93,8 +93,8 @@ in memory). [`render.yaml`](../render.yaml) sets it up on Render; the
 **Cloudflare Workers** — [`wrangler.jsonc`](../wrangler.jsonc) at the repository
 root: the built files are served as static assets and one Durable Object holds
 the connections. In the Cloudflare dashboard, under *Workers & Pages*, import
-this repository as `conecter-app` and keep the default settings (root
-directory `/`, no build command); the configuration builds the site itself.
+this repository as `conecter-app` and keep the default settings (the root
+directory may be `/` or `web`); the configuration builds the site itself.
 
 `ICE_SERVERS` and `RELAY_DAILY_GB` are set as variables of the Worker. Cloudflare
 does not tell the server when a device vanished without closing its connection,
