@@ -2,9 +2,9 @@ name: Web
 
 on:
   push:
-    paths: ["web/**", "Dockerfile", ".dockerignore", ".github/workflows/web.yml"]
+    paths: ["web/**", "Dockerfile", ".dockerignore", "wrangler.jsonc", ".github/workflows/web.yml"]
   pull_request:
-    paths: ["web/**", "Dockerfile", ".dockerignore", ".github/workflows/web.yml"]
+    paths: ["web/**", "Dockerfile", ".dockerignore", "wrangler.jsonc", ".github/workflows/web.yml"]
 
 permissions:
   contents: read
