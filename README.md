@@ -12,7 +12,7 @@ or between any two devices anywhere. No account.
 [![License: MIT](https://img.shields.io/github/license/MOT1209/conecter-app)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platform-Android%20%7C%20Windows-informational)
 
-**English** · [العربية](#arabic) · [Web version](https://conecter-app.onrender.com)
+**English** · [العربية](#arabic) · Web version: [Cloudflare](https://conecter-app.zwnt45602.workers.dev) | [Render](https://conecter-app.onrender.com)
 
 [Download](#download) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Security](#security) · [Protocol](shared/protocol.md)
 
@@ -216,7 +216,7 @@ Release. Details and required secrets: [`docs/RELEASING.md`](docs/RELEASING.md).
 
 **نقل ملفات آمن بين هاتفك وحاسوبك على شبكتك دون إنترنت، أو بين أي جهازين في أي مكان. بلا حساب.**
 
-[افتح نسخة الويب](https://conecter-app.onrender.com)
+افتح نسخة الويب: [Cloudflare](https://conecter-app.zwnt45602.workers.dev) · [Render](https://conecter-app.onrender.com)
 
 [الإنجليزية ↑](#wasl)
 
