@@ -2,6 +2,9 @@ package com.alking.wasl.network
 
 import android.content.Context
 import android.util.Log
+import com.alking.wasl.internet.SavedFile
+import com.alking.wasl.internet.moveToDownloads
+import com.alking.wasl.internet.typeOf
 import com.alking.wasl.data.db.DatabaseHelper
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +50,15 @@ class TcpReceiver(
         if (running) return
         running = true
         scope.launch { listenLoop() }
+        scope.launch { showOldFiles() }
+    }
+
+    /** Where files went up to 0.5.0, out of the owner's reach. */
+    private fun appFolder() = File(context.getExternalFilesDir(null), "Wasl")
+
+    private fun showOldFiles() {
+        appFolder().listFiles { file -> file.isFile && !file.name.startsWith("incoming_") && !file.name.startsWith(".") }
+            ?.forEach { old -> moveToDownloads(context, old) }
     }
 
     fun stop() {
@@ -75,6 +87,8 @@ class TcpReceiver(
 
     private suspend fun handleConnection(socket: SSLSocket) = withContext(Dispatchers.IO) {
         Log.d(TAG, "Incoming TCP connection from ${socket.inetAddress.hostAddress}")
+        var saved: SavedFile? = null
+        var finished = false
         try {
             val ins = socket.getInputStream()
 
@@ -105,10 +119,13 @@ class TcpReceiver(
             Log.d(TAG, "Receiving approved file for transfer_id=$transferId")
 
             // ── Prepare output file ───────────────────────────────────────────
-            val downloadsDir = File(context.getExternalFilesDir(null), "Wasl").also { it.mkdirs() }
-            val originalName = pendingTransferNames.remove(transferId) ?: approved.fileName
-            val tempFile = File(downloadsDir, "incoming_$transferId.tmp")
-            val fos = java.io.BufferedOutputStream(FileOutputStream(tempFile), 256 * 1024)
+            val name = SavedFile.safeName(
+                (pendingTransferNames.remove(transferId) ?: approved.fileName).ifBlank { "received_$transferId" },
+            )
+            // Hidden until finish(), so nothing unverified ever shows up.
+            val output = runCatching { SavedFile.create(context, name, typeOf(name)) }
+                .getOrElse { SavedFile.inFolder(context, appFolder(), name) }
+            saved = output
             val bufferedIn = java.io.BufferedInputStream(ins, 256 * 1024)
 
             // Whole-file digest — per-chunk checksums come from the sender, so the
@@ -157,13 +174,11 @@ class TcpReceiver(
                 chunkDigest.update(dataBuf, 0, dataLen)
                 if (!chunkDigest.digest().contentEquals(checksumBuf)) {
                     Log.e(TAG, "Checksum mismatch on chunk #$idx — aborting")
-                    fos.close()
-                    tempFile.delete()
                     _incomingTransfer.value = _incomingTransfer.value?.copy(status = "FAILED")
                     return@withContext
                 }
 
-                fos.write(dataBuf, 0, dataLen)
+                output.write(dataBuf, dataLen)
                 wholeFile.update(dataBuf, 0, dataLen)
                 totalReceived += dataLen
                 chunkIndex++
@@ -171,7 +186,6 @@ class TcpReceiver(
                 // A sender must not exceed the size declared in its offer.
                 if (approved.fileSize in 1..Long.MAX_VALUE && totalReceived > approved.fileSize) {
                     Log.e(TAG, "[SECURITY] $transferId تجاوز الحجم المعلن — إجهاض")
-                    fos.close(); tempFile.delete()
                     _incomingTransfer.value = _incomingTransfer.value?.copy(status = "FAILED")
                     return@withContext
                 }
@@ -185,29 +199,31 @@ class TcpReceiver(
                 )
             }
 
-            fos.close()
+            if (approved.fileSize > 0 && totalReceived != approved.fileSize) {
+                Log.e(TAG, "$transferId ended at $totalReceived of ${approved.fileSize} bytes")
+                _incomingTransfer.value = _incomingTransfer.value?.copy(status = "FAILED")
+                return@withContext
+            }
 
             // Verify the whole file against the hash the sender committed to.
             if (approved.checksum.isNotBlank()) {
                 val actual = wholeFile.digest().joinToString("") { "%02x".format(it) }
                 if (!actual.equals(approved.checksum, ignoreCase = true)) {
                     Log.e(TAG, "[SECURITY] $transferId فشل التحقق من سلامة الملف — حذف")
-                    tempFile.delete()
                     _incomingTransfer.value = _incomingTransfer.value?.copy(status = "FAILED")
                     return@withContext
                 }
             }
 
-            // Rename temp file using original filename (or fallback to transferId)
-            val finalFile = resolveUniquePath(downloadsDir, originalName.ifBlank { "received_$transferId" })
-            tempFile.renameTo(finalFile)
+            output.finish()
+            finished = true
 
             dbHelper.insertOrUpdateTransfer(
                 id = transferId,
                 deviceId = null,
                 direction = "INCOMING",
-                fileName = finalFile.name,
-                filePath = finalFile.absolutePath,
+                fileName = name,
+                filePath = output.where,
                 fileSize = totalReceived,
                 checksum = null,
                 status = "COMPLETED",
@@ -216,40 +232,21 @@ class TcpReceiver(
             )
 
             _incomingTransfer.value = _incomingTransfer.value?.copy(
-                fileName = finalFile.name,
+                fileName = name,
                 fileSize = totalReceived,
                 bytesTransferred = totalReceived,
                 progress = 1.0,
                 status = "COMPLETED"
             )
 
-            Log.d(TAG, "File received: ${finalFile.absolutePath} ($totalReceived bytes)")
+            Log.d(TAG, "File received: ${output.where} ($totalReceived bytes)")
         } catch (e: Exception) {
             Log.e(TAG, "Error receiving file", e)
             _incomingTransfer.value = _incomingTransfer.value?.copy(status = "FAILED")
         } finally {
+            if (!finished) saved?.discard()
             runCatching { socket.close() }
         }
-    }
-
-    private fun resolveUniquePath(dir: File, baseName: String): File {
-        // Security: strip any path components from baseName
-        val safeName = File(baseName).name.ifBlank { "received_file" }
-        var candidate = File(dir, safeName)
-        var i = 1
-        while (candidate.exists()) {
-            candidate = File(dir, "${safeName}_$i")
-            i++
-        }
-        // Path traversal guard: ensure final path stays inside downloadsDir
-        val canonicalDir = dir.canonicalPath
-        val canonicalCandidate = candidate.canonicalPath
-        if (!canonicalCandidate.startsWith(canonicalDir + File.separator) &&
-            canonicalCandidate != canonicalDir) {
-            Log.e(TAG, "[SECURITY] Path traversal blocked: $canonicalCandidate")
-            return File(dir, "safe_${java.util.UUID.randomUUID()}")
-        }
-        return candidate
     }
 
     private fun ByteArray.toInt32BE(offset: Int): Int =

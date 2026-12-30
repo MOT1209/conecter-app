@@ -29,7 +29,14 @@ export function attachSignaling(server: Server, { pingMs = 15_000 } = {}) {
   };
 
   wss.on('connection', (socket, request) => {
-    const { pathname, searchParams: params } = new URL(request.url ?? '', 'http://localhost');
+    let url: URL;
+    try {
+      url = new URL(request.url ?? '', 'http://localhost');
+    } catch { // e.g. "//["; thrown here, it would end the whole server
+      socket.terminate();
+      return;
+    }
+    const { pathname, searchParams: params } = url;
     alive.add(socket);
     socket.on('pong', () => alive.add(socket));
     socket.on('error', () => socket.terminate());

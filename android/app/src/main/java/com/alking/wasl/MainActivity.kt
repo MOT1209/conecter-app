@@ -29,6 +29,8 @@ class MainActivity : ComponentActivity() {
 
   private val requestNotifications =
     registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* best effort */ }
+  private val requestStorage =
+    registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* else it stays in the app */ }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -39,6 +41,14 @@ class MainActivity : ComponentActivity() {
       PackageManager.PERMISSION_GRANTED
     ) {
       requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    // Before Android 10, saving into Downloads needs this.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+      ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+      PackageManager.PERMISSION_GRANTED
+    ) {
+      requestStorage.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
     }
 
     enableEdgeToEdge()

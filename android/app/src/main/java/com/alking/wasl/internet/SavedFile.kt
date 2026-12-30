@@ -6,16 +6,19 @@ import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.webkit.MimeTypeMap
 import java.io.File
 import java.io.OutputStream
 
-/** A file being written to Downloads/Wasl. Others see it only once finished. */
+/** A file being received, into Downloads/Wasl. Others see it only once finished. */
 class SavedFile private constructor(
     private val output: OutputStream,
     private val publish: () -> Unit,
     private val remove: () -> Unit,
+    /** Where it ends up, for the history. */
+    val where: String,
 ) {
-    fun write(bytes: ByteArray) = output.write(bytes)
+    fun write(bytes: ByteArray, length: Int = bytes.size) = output.write(bytes, 0, length)
 
     fun finish() {
         output.close()
@@ -32,8 +35,10 @@ class SavedFile private constructor(
 
         fun create(context: Context, name: String, type: String): SavedFile {
             val safe = safeName(name)
-            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) inMediaStore(context, safe, type)
-            else inFolder(context, safe)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return inMediaStore(context, safe, type)
+            @Suppress("DEPRECATION")
+            val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            return inFolder(context, File(downloads, FOLDER), safe)
         }
 
         /** The name comes from another device: it must not lead out of the folder. */
@@ -60,13 +65,13 @@ class SavedFile private constructor(
                     resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
                 },
                 remove = { resolver.delete(uri, null, null) },
+                where = "${Environment.DIRECTORY_DOWNLOADS}/$FOLDER/$name",
             )
         }
 
-        private fun inFolder(context: Context, name: String): SavedFile {
-            @Suppress("DEPRECATION")
-            val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            val folder = File(downloads, FOLDER).apply { mkdirs() }
+        /** A plain folder: Downloads before Android 10, or the app's own when that fails. */
+        fun inFolder(context: Context, folder: File, name: String): SavedFile {
+            folder.mkdirs()
             val file = freeName(folder, name)
             val part = File(folder, ".${file.name}.part")
             return SavedFile(
@@ -76,6 +81,7 @@ class SavedFile private constructor(
                     MediaScannerConnection.scanFile(context, arrayOf(file.path), null, null)
                 },
                 remove = { part.delete() },
+                where = file.absolutePath,
             )
         }
 
@@ -87,4 +93,23 @@ class SavedFile private constructor(
                 .first { !it.exists() }
         }
     }
+}
+
+/** The type the gallery goes by, from the name. */
+fun typeOf(name: String): String =
+    MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()).orEmpty()
+
+/** Moves [source] into Downloads/Wasl; it stays where it is if that fails. */
+fun moveToDownloads(context: Context, source: File): Boolean {
+    var saved: SavedFile? = null
+    return runCatching {
+        val output = SavedFile.create(context, source.name, typeOf(source.name))
+        saved = output
+        source.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            generateSequence { input.read(buffer).takeIf { it >= 0 } }.forEach { output.write(buffer, it) }
+        }
+        output.finish()
+        check(source.delete()) { "cannot delete ${source.name}" }
+    }.onFailure { saved?.discard() }.isSuccess
 }

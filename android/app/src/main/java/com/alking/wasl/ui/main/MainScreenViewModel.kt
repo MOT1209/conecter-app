@@ -92,8 +92,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     /** Directory incoming files land in — shown in settings. */
-    fun downloadPath(): String =
-        java.io.File(getApplication<Application>().getExternalFilesDir(null), "Wasl").absolutePath
+    fun downloadPath(): String = "التنزيلات (Download) / Wasl"
 
     // ─── In-app update ───────────────────────────────────────────────────────
 
