@@ -62,6 +62,8 @@ private const val TCP_PORT = WaslPorts.DATA
  * the UI reads from the in-memory StateFlow, which still updates every chunk.
  */
 private const val DB_FLUSH_INTERVAL_MS = 500L
+/** The last bytes may still be on their way when the sender finishes writing. */
+private const val RECEIPT_TIMEOUT_MS = 120_000
 
 /** Progress jump that forces a persist even inside the interval. */
 private const val DB_FLUSH_DELTA = 0.10
@@ -387,7 +389,9 @@ class WaslClient(
                     val transferDetails = dbHelper.getTransferHistory().find { it["id"] == transferId }
                     if (transferDetails != null) {
                         val filePath = transferDetails["file_path"] as String
-                        startTcpSendStream(serverIp, TCP_PORT, transferId, File(filePath))
+                        // Computers up to 0.5.1 send no receipt.
+                        val confirms = payload["confirms"]?.jsonPrimitive?.booleanOrNull ?: false
+                        startTcpSendStream(serverIp, TCP_PORT, transferId, File(filePath), confirms)
                     }
                 } else {
                     _currentTransfer.value = _currentTransfer.value?.copy(status = "REJECTED")
@@ -655,7 +659,9 @@ class WaslClient(
         coroutineScope.cancel()
     }
 
-    private fun startTcpSendStream(ip: String, port: Int, transferId: String, file: File) {
+    private fun startTcpSendStream(
+        ip: String, port: Int, transferId: String, file: File, confirms: Boolean,
+    ) {
         val pin = pinnedFingerprint
         val token = sessionToken
         if (pin.isNullOrBlank() || token.isNullOrBlank()) {
@@ -753,6 +759,14 @@ class WaslClient(
                     }
                 }
 
+                // Done only once the computer says it saved the file.
+                if (isActive && confirms) {
+                    socket.soTimeout = RECEIPT_TIMEOUT_MS
+                    if (socket.inputStream.read() != RECEIPT_SAVED) {
+                        throw java.io.IOException("the computer did not confirm the file")
+                    }
+                }
+
                 if (isActive) {
                     _currentTransfer.value = _currentTransfer.value?.copy(status = "COMPLETED", progress = 1.0)
                     dbHelper.insertOrUpdateTransfer(
@@ -810,6 +824,7 @@ class WaslClient(
             putJsonObject("payload") {
                 put("transfer_id", transferId)
                 put("accepted", accept)
+                put("confirms", true)
                 put("bytes_received", 0)
             }
         }

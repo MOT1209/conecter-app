@@ -85,6 +85,20 @@ pub struct AndroidDevice {
     pub outbox: tokio::sync::mpsc::UnboundedSender<Message>,
 }
 
+/// The last thing on a data channel, from the side that received: the file is
+/// verified and saved. Only sent to, and expected from, a peer that said it does.
+const RECEIPT_SAVED: u8 = 1;
+/// The last bytes may still be on their way when the sender finishes writing.
+const RECEIPT_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// A phone's answer to a file offered to it.
+#[derive(Debug)]
+struct PhoneAnswer {
+    accepted: bool,
+    /// It will send a receipt. Phones up to 0.5.1 do not.
+    confirms: bool,
+}
+
 // ─── Internal Types ───────────────────────────────────────────────────────────
 
 #[derive(Clone, Debug)]
@@ -166,7 +180,7 @@ lazy_static::lazy_static! {
     static ref TLS_FINGERPRINT: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
 
     /// Outbound transfers waiting for the phone's accept/reject answer.
-    static ref OUTBOUND_APPROVAL: Arc<Mutex<HashMap<String, oneshot::Sender<bool>>>> =
+    static ref OUTBOUND_APPROVAL: Arc<Mutex<HashMap<String, oneshot::Sender<PhoneAnswer>>>> =
         Arc::new(Mutex::new(HashMap::new()));
 
     /// Last clipboard text this desktop saw or wrote — so the outbound watcher
@@ -674,7 +688,8 @@ async fn handle_control_connection(tls: TlsServerStream, peer_ip: String) {
                     .to_string();
                 let accepted = parsed["payload"]["accepted"].as_bool().unwrap_or(false);
                 if let Some(tx) = lock(&OUTBOUND_APPROVAL).remove(&transfer_id) {
-                    let _ = tx.send(accepted);
+                    let confirms = parsed["payload"]["confirms"].as_bool().unwrap_or(false);
+                    let _ = tx.send(PhoneAnswer { accepted, confirms });
                 }
             }
 
@@ -1037,6 +1052,7 @@ async fn handle_transfer_request(
         "payload": {
             "transfer_id": transfer_id,
             "accepted": accepted,
+            "confirms": true,
             "bytes_received": 0
         }
     });
@@ -1317,7 +1333,8 @@ async fn handle_tcp_transfer(mut socket: TlsServerStream) {
     let mut whole_file = ring::digest::Context::new(&ring::digest::SHA256);
     let mut chunk_buf = vec![0u8; MAX_CHUNK_BYTES];
 
-    loop {
+    // Stops at the declared size: a sender waiting for its receipt does not close.
+    while total_received < file_size {
         {
             let status = lock(&ACTIVE_TRANSFER_STATUS)
                 .get(&transfer_id)
@@ -1504,6 +1521,9 @@ async fn handle_tcp_transfer(mut socket: TlsServerStream) {
         },
     );
     println!("[TCP] transfer {transfer_id} complete: {file_path:?} ({final_size} bytes)");
+    // A phone up to 0.5.1 has hung up by now; that is fine.
+    let _ = socket.write_all(&[RECEIPT_SAVED]).await;
+    let _ = socket.shutdown().await;
 }
 
 fn fail_transfer(transfer_id: &str, file_name: &str) {
@@ -1584,7 +1604,7 @@ pub async fn send_file_to_android(
     );
 
     // ── Ask the phone's user first ────────────────────────────────────────────
-    let (tx, rx) = oneshot::channel::<bool>();
+    let (tx, rx) = oneshot::channel::<PhoneAnswer>();
     lock(&OUTBOUND_APPROVAL).insert(transfer_id.clone(), tx);
 
     let request = json!({
@@ -1615,15 +1635,15 @@ pub async fn send_file_to_android(
         };
     }
 
-    let accepted = match tokio::time::timeout(APPROVAL_TIMEOUT, rx).await {
-        Ok(Ok(decision)) => decision,
+    let answer = match tokio::time::timeout(APPROVAL_TIMEOUT, rx).await {
+        Ok(Ok(answer)) => answer,
         _ => {
             lock(&OUTBOUND_APPROVAL).remove(&transfer_id);
-            false
+            PhoneAnswer { accepted: false, confirms: false }
         }
     };
 
-    if !accepted {
+    if !answer.accepted {
         update_transfer_status(&transfer_id, "REJECTED", 0.0);
         return SendResult {
             transfer_id,
@@ -1803,6 +1823,19 @@ pub async fn send_file_to_android(
     }
 
     let _ = stream.flush().await;
+    // Before shutting down: the phone stops at the declared size, then answers.
+    if answer.confirms {
+        let mut receipt = [0u8; 1];
+        let got = tokio::time::timeout(RECEIPT_TIMEOUT, stream.read_exact(&mut receipt)).await;
+        if !matches!(got, Ok(Ok(_)) if receipt[0] == RECEIPT_SAVED) {
+            fail_transfer(&transfer_id, &file_name);
+            return SendResult {
+                transfer_id,
+                success: false,
+                error: Some("لم يؤكّد الهاتف حفظ الملف".into()),
+            };
+        }
+    }
     let _ = stream.shutdown().await;
     update_transfer_status(&transfer_id, "COMPLETED", 1.0);
     emit(
@@ -2096,6 +2129,77 @@ mod tests {
         assert!(get_connected_android_devices().iter().any(|d| d.session_token == second));
         close_session("phone-1", &second);
         assert!(get_connected_android_devices().iter().all(|d| d.id != "phone-1"));
+    }
+
+    /// A phone that takes the whole file, then confirms it, or only hangs up.
+    async fn send_to_phone(confirms: bool, says_saved: bool) -> SendResult {
+        use tokio::io::AsyncReadExt;
+        let cert = rcgen::generate_simple_self_signed(vec!["wasl".to_string()]).unwrap();
+        // Each serialization signs anew, so the fingerprint comes from this very PEM.
+        let cert_pem = cert.serialize_pem().unwrap();
+        let der = rustls_pemfile::certs(&mut cert_pem.as_bytes()).next().unwrap().unwrap();
+        let identity = crate::security::TlsIdentity {
+            key_pem: cert.serialize_private_key_pem(),
+            fingerprint: hex::encode(ring::digest::digest(&ring::digest::SHA256, &der)),
+            cert_pem,
+        };
+        let acceptor =
+            TlsAcceptor::from(crate::security::build_server_config(&identity).unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let id = format!("phone-{port}");
+        let (outbox, _inbox) = tokio::sync::mpsc::unbounded_channel();
+        lock(&CONNECTED_ANDROIDS).push(AndroidDevice {
+            id: id.clone(),
+            name: id.clone(),
+            ip: "127.0.0.1".into(),
+            tcp_port: port,
+            data_fingerprint: identity.fingerprint.clone(),
+            session_token: Uuid::new_v4().to_string(),
+            outbox,
+        });
+
+        let phone = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut tls = acceptor.accept(tcp).await.unwrap();
+            // preamble, then one frame: header, "hello", checksum
+            let mut received = [0u8; 72 + 8 + 5 + 32];
+            tls.read_exact(&mut received).await.unwrap();
+            if says_saved {
+                tls.write_all(&[RECEIPT_SAVED]).await.unwrap();
+            }
+            let _ = tls.shutdown().await;
+        });
+
+        let path = std::env::temp_dir().join(format!("wasl-{port}.txt"));
+        std::fs::write(&path, b"hello").unwrap();
+        let sending = tokio::spawn(send_file_to_android(id.clone(), path.clone()));
+        let approval = loop {
+            // Tests run side by side: each takes one of the waiting offers.
+            let waiting = {
+                let mut map = lock(&OUTBOUND_APPROVAL);
+                let key = map.keys().next().cloned();
+                key.and_then(|k| map.remove(&k))
+            };
+            match waiting {
+                Some(tx) => break tx,
+                None => tokio::time::sleep(Duration::from_millis(5)).await,
+            }
+        };
+        approval.send(PhoneAnswer { accepted: true, confirms }).unwrap();
+        let result = sending.await.unwrap();
+        phone.await.unwrap();
+        lock(&CONNECTED_ANDROIDS).retain(|d| d.id != id);
+        let _ = std::fs::remove_file(path);
+        result
+    }
+
+    #[tokio::test]
+    async fn a_file_counts_as_sent_once_the_phone_says_it_saved_it() {
+        assert!(send_to_phone(true, true).await.success);
+        assert!(!send_to_phone(true, false).await.success, "claimed without a receipt");
+        // Phones up to 0.5.1 send no receipt.
+        assert!(send_to_phone(false, false).await.success);
     }
 
     #[test]

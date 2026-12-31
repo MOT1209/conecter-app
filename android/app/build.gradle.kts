@@ -28,7 +28,7 @@ android {
         // CI passes -PversionName / -PversionCode from the release tag so the
         // installed app version matches the artifact name.
         versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 4
-        versionName = (project.findProperty("versionName") as String?) ?: "0.5.1"
+        versionName = (project.findProperty("versionName") as String?) ?: "0.5.2"
         // Wasl's web version, shown for sending over the internet.
         val siteUrl = (project.findProperty("siteUrl") as String?) ?: "https://conecter-app.onrender.com"
         buildConfigField("String", "SITE_URL", "\"$siteUrl\"")

@@ -1,5 +1,4 @@
 import { randomInt } from 'node:crypto';
-import type { IncomingMessage } from 'node:http';
 import type { WebSocket } from 'ws';
 
 /**
@@ -19,10 +18,10 @@ let misses = new Map<string, number>();
 let missesTotal = 0;
 let windowStart = 0;
 
-export function handleCode(socket: WebSocket, request: IncomingMessage, params: URLSearchParams) {
+export function handleCode(socket: WebSocket, client: string, params: URLSearchParams) {
   const code = params.get('join');
   if (code === null) host(socket);
-  else join(socket, code, clientOf(request));
+  else join(socket, code, client);
 }
 
 function host(socket: WebSocket) {
@@ -63,9 +62,4 @@ function join(socket: WebSocket, code: string, client: string) {
   });
   socket.on('close', () => other.close(1000));
   other.on('close', () => socket.close(4006, 'declined'));
-}
-
-function clientOf(request: IncomingMessage): string {
-  const { 'cf-connecting-ip': cloudflare, 'x-forwarded-for': forwarded } = request.headers;
-  return String(cloudflare ?? forwarded ?? request.socket.remoteAddress).split(',')[0].trim();
 }
