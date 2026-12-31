@@ -105,7 +105,7 @@ missing, wrong, or expired token closes the connection.
 | Type               | Direction | Purpose                                |
 |--------------------|-----------|----------------------------------------|
 | `TRANSFER_REQUEST` | both      | offer a file, awaiting consent         |
-| `TRANSFER_RESPONSE`| both      | `{ transfer_id, accepted }`            |
+| `TRANSFER_RESPONSE`| both      | `{ transfer_id, accepted, confirms }`  |
 | `TRANSFER_CONTROL` | both      | `PAUSE` / `RESUME` / `CANCEL`          |
 | `HEARTBEAT`        | phone     | liveness; answered by `HEARTBEAT_ACK`  |
 | `CLIPBOARD_SYNC`   | both      | clipboard text                         |
@@ -153,6 +153,14 @@ partial file. `data_len` outside the valid range aborts immediately — it would
 otherwise be an allocation the sender controls.
 
 The stream ends when the connection closes.
+
+### Receipt
+
+A receiver that answered with `confirms: true` reads exactly the declared size,
+and once the file is verified and saved sends one byte, `0x01`, back on the same
+connection. The sender reports success only when that byte arrives (it waits up
+to 120 s). On any failure the receiver just closes. Peers up to 0.5.1 send no
+`confirms`, and for them the sender does not wait.
 
 ## 5. Storage and progress
 

@@ -50,7 +50,8 @@ QR code, the other opens it. No install, no account.
 - Bytes only move while both pages are open.
 - Some networks block direct connections. Then the server passes the bytes on,
   encrypted so that it cannot read them: up to 1 GB per connection and
-  `RELAY_DAILY_GB` a day in total. The receiver confirms what arrived, so the
+  `RELAY_DAILY_GB` a day in total and `RELAY_CLIENT_GB` (1) for each address.
+  One address also holds at most 60 connections and opens 300 a minute. The receiver confirms what arrived, so the
   sender never runs far ahead of it. A TURN server in `ICE_SERVERS` avoids that.
 - Saving a received file copies it, so for a moment it takes twice its size. In
   private windows without storage, files have to fit in memory (up to 1 GB).

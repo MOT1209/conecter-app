@@ -149,7 +149,8 @@ class TcpReceiver(
 
             val startTime = System.currentTimeMillis()
 
-            while (true) {
+            // Stops at the declared size: a sender waiting for its receipt does not close.
+            while (totalReceived < approved.fileSize) {
                 // Read 8-byte frame header
                 val hRead = bufferedIn.readNBytes(header, 0, 8)
                 if (hRead < 8) break // end of stream
@@ -184,7 +185,7 @@ class TcpReceiver(
                 chunkIndex++
 
                 // A sender must not exceed the size declared in its offer.
-                if (approved.fileSize in 1..Long.MAX_VALUE && totalReceived > approved.fileSize) {
+                if (totalReceived > approved.fileSize) {
                     Log.e(TAG, "[SECURITY] $transferId تجاوز الحجم المعلن — إجهاض")
                     _incomingTransfer.value = _incomingTransfer.value?.copy(status = "FAILED")
                     return@withContext
@@ -199,7 +200,7 @@ class TcpReceiver(
                 )
             }
 
-            if (approved.fileSize > 0 && totalReceived != approved.fileSize) {
+            if (totalReceived != approved.fileSize) {
                 Log.e(TAG, "$transferId ended at $totalReceived of ${approved.fileSize} bytes")
                 _incomingTransfer.value = _incomingTransfer.value?.copy(status = "FAILED")
                 return@withContext
@@ -217,6 +218,8 @@ class TcpReceiver(
 
             output.finish()
             finished = true
+            // A computer up to 0.5.1 has hung up by now; that is fine.
+            runCatching { socket.outputStream.apply { write(RECEIPT_SAVED); flush() } }
 
             dbHelper.insertOrUpdateTransfer(
                 id = transferId,

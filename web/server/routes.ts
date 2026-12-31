@@ -1,5 +1,6 @@
 import type { IncomingMessage } from 'node:http';
 import type { WebSocket } from 'ws';
+import { admit, clientOf } from './clients.ts';
 import { handleCode } from './codes.ts';
 import { handleLobby } from './lobby.ts';
 import { handlePresence } from './presence.ts';
@@ -36,13 +37,15 @@ export function router() {
     }
     const { pathname, searchParams: params } = url;
     socket.on('error', () => socket.terminate());
+    const client = clientOf(request);
+    if (!admit(socket, client)) return;
     if (pathname === '/relay' && /^[0-9a-f]{32}$/.test(params.get('room') ?? '') && /^[\w-]{8,64}$/.test(params.get('pair') ?? '')) {
-      handleRelay(socket, params.get('room')!, params.get('pair')!);
+      handleRelay(socket, params.get('room')!, params.get('pair')!, client);
       return;
     }
     // Everything else is small. Before the other listeners, so they never see it.
     socket.on('message', (raw: Buffer) => { if (raw.length > MAX_MESSAGE_BYTES) socket.terminate(); });
-    if (pathname === '/code') { handleCode(socket, request, params); return; }
+    if (pathname === '/code') { handleCode(socket, client, params); return; }
     if (pathname === '/presence' && /^[\w-]{8,64}$/.test(params.get('client') ?? '')) {
       handlePresence(socket, params.get('client')!);
       return;

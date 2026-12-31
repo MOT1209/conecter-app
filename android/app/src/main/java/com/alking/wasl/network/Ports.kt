@@ -25,3 +25,9 @@ fun normalizePairingCode(input: String): String =
         .replace('O', '0').replace('I', '1').replace('L', '1')
         .filter { it in "0123456789ABCDEFGHJKMNPQRSTVWXYZ" }
         .take(PAIRING_CODE_LENGTH)
+
+/**
+ * The last thing on a data channel, from the side that received: the file is
+ * verified and saved. Only sent to, and expected from, a peer that said it does.
+ */
+internal const val RECEIPT_SAVED = 1
