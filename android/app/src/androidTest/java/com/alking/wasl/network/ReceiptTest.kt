@@ -62,7 +62,7 @@ class ReceiptTest {
             override fun getAcceptedIssuers() = emptyArray<X509Certificate>()
         }
         val factory = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trustAll), null) }.socketFactory
-        repeat(50) {
+        repeat(150) {
             runCatching { return factory.createSocket("127.0.0.1", WaslPorts.DATA) as SSLSocket }
             Thread.sleep(200) // still starting
         }

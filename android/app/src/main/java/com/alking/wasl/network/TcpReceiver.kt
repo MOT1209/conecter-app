@@ -72,7 +72,7 @@ class TcpReceiver(
             // TLS in this direction too: the desktop pins the fingerprint it
             // learned over the authenticated control channel.
             val factory = LocalTlsServer.serverSocketFactory(context)
-            val ss = factory.createServerSocket(TCP_PORT) as SSLServerSocket
+            val ss = bind(factory) ?: return
             serverSocket = ss
             Log.d(TAG, "TLS receiver listening on port $TCP_PORT")
 
@@ -83,6 +83,26 @@ class TcpReceiver(
         } catch (e: Exception) {
             if (running) Log.e(TAG, "TLS server error", e)
         }
+    }
+
+    /**
+     * The port can be busy for a while, held by a connection that just ended or
+     * by one of the phone's own outgoing connections, so this keeps trying.
+     */
+    private suspend fun bind(factory: javax.net.ssl.SSLServerSocketFactory): SSLServerSocket? {
+        while (running) {
+            val socket = factory.createServerSocket() as SSLServerSocket
+            try {
+                socket.reuseAddress = true
+                socket.bind(java.net.InetSocketAddress(TCP_PORT))
+                return socket
+            } catch (e: java.io.IOException) {
+                Log.w(TAG, "wasl: port $TCP_PORT is busy, trying again", e)
+                runCatching { socket.close() }
+                delay(1_000)
+            }
+        }
+        return null
     }
 
     private suspend fun handleConnection(socket: SSLSocket) = withContext(Dispatchers.IO) {
